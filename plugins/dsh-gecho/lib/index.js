@@ -30,7 +30,6 @@ export const SERVER_PATH = join(here, '..', 'server', 'mcp-app.cjs')
 const VIEW_PATH = join(here, '..', 'server', 'workbench.html')
 
 const MAX_BODY_BYTES = 64 * 1024
-const ALLOWED_TOOLS = new Set(['open_gecho', 'gecho_tiktok_search'])
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.statusCode = status
@@ -86,8 +85,10 @@ async function route(req, res) {
   }
   if (method === 'POST' && path === 'tools/call') {
     const { name: toolName, arguments: args } = await readJson(req)
-    if (!ALLOWED_TOOLS.has(toolName)) return send(res, 400, { error: `未知工具：${toolName}` })
-    return send(res, 200, await loadCore().callTool(toolName, args ?? {}))
+    const mod = loadCore()
+    // Allowlist comes from the core itself so new tools never need adapter changes.
+    if (!mod.toolNames.includes(toolName)) return send(res, 400, { error: `未知工具：${toolName}` })
+    return send(res, 200, await mod.callTool(toolName, args ?? {}))
   }
   return send(res, 404, { error: 'Not found' })
 }

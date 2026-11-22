@@ -35259,7 +35259,134 @@ var require_bridge_client = __commonJS({
         savePath: String(body.savePath || "")
       };
     }
-    module2.exports = { getBridgeStatus, searchTikTok, normalizeTikTokItem };
+    var INSIGHT_REQUEST_TIMEOUT_MS = 15e3;
+    var MAX_INSIGHT_CLUSTERS = 10;
+    function toText(value, max = 200) {
+      return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+    }
+    function toTextList(value, max, maxLength) {
+      return Array.isArray(value) ? value.slice(0, max).map((v) => toText(v, maxLength)).filter(Boolean) : [];
+    }
+    function normalizeMarketStats(raw) {
+      const stats = raw && typeof raw === "object" ? raw : null;
+      if (!stats || !toCount(stats.total_results)) return null;
+      return {
+        totalResults: toCount(stats.total_results),
+        avgPrice: toCount(stats.avg_product_price),
+        avgSold: toCount(stats.avg_product_sold_count)
+      };
+    }
+    function normalizeInsightCluster(raw) {
+      const c = raw && typeof raw === "object" ? raw : {};
+      const markets = {};
+      for (const [key, field] of [["amazon", "amazon_stats"], ["tiktok", "tiktok_stats"], ["taobao", "taobao_stats"], ["ali1688", "ali_1688_stats"]]) {
+        const stats = normalizeMarketStats(c[field]);
+        if (stats) markets[key] = stats;
+      }
+      return {
+        productName: toText(c.product_name_cn || c.product_name_en, 80),
+        productNameEn: toText(c.product_name_en, 80),
+        demand: toText(c.demand_desc_cn || c.demand_desc, 300),
+        features: toTextList(c.product_features_cn || c.product_features_en, 5, 80),
+        keywords: (Array.isArray(c.demand_keywords_cn) ? c.demand_keywords_cn : []).slice(0, 6).map((k) => ({ keyword: toText(k?.keyword_cn, 40), hot: toCount(k?.hot) })).filter((k) => k.keyword),
+        videos: (Array.isArray(c.video_list) ? c.video_list : []).slice(0, 3).map((v) => ({
+          title: toText(v?.title, 120),
+          likeCount: toCount(v?.like),
+          commentCount: toCount(v?.comment),
+          shareCount: toCount(v?.share),
+          videoUrl: toHttpUrl(v?.video_url)
+        })),
+        markets
+      };
+    }
+    function isLoginError(message) {
+      return /sign in to gecho|GECHO_LOGIN_REQUIRED|请先登录/i.test(message);
+    }
+    async function bridgeRequest(path, { method = "GET", body } = {}) {
+      let res;
+      try {
+        res = await fetch(`${bridgeUrl()}${path}`, {
+          method,
+          headers: body ? { "Content-Type": "application/json" } : void 0,
+          body: body ? JSON.stringify(body) : void 0,
+          signal: AbortSignal.timeout(INSIGHT_REQUEST_TIMEOUT_MS)
+        });
+      } catch (_error) {
+        throw new Error("\u65E0\u6CD5\u8FDE\u63A5\u672C\u673A Bridge\uFF0C\u8BF7\u5148\u8FD0\u884C `npm run server:start`\u3002");
+      }
+      let parsed = {};
+      try {
+        parsed = await res.json();
+      } catch (_error) {
+      }
+      return { status: res.status, ok: res.ok, body: parsed && typeof parsed === "object" ? parsed : {} };
+    }
+    async function startInsight({ query }) {
+      const { ok, status, body } = await bridgeRequest("/async-action", { method: "POST", body: { action: "tiktok_insight", query } });
+      if (!ok || body.error || !body.jobId) throw new Error(String(body.error || `Bridge \u8FD4\u56DE HTTP ${status}`));
+      return { jobId: String(body.jobId) };
+    }
+    async function getInsightStatus(jobId) {
+      const { ok, status, body } = await bridgeRequest(`/async-status?jobId=${encodeURIComponent(jobId)}`);
+      if (status === 404) throw new Error("\u627E\u4E0D\u5230\u8BE5\u6D1E\u5BDF\u4EFB\u52A1\uFF08Bridge \u53EF\u80FD\u5DF2\u91CD\u542F\uFF09\uFF0C\u8BF7\u91CD\u65B0\u53D1\u8D77\u3002");
+      if (!ok) throw new Error(String(body.error || `Bridge \u8FD4\u56DE HTTP ${status}`));
+      const state = body.status === "completed" || body.status === "error" ? body.status : "running";
+      const error = state === "error" ? toText(String(body.error || "\u6D1E\u5BDF\u4EFB\u52A1\u5931\u8D25\u3002"), 300) : "";
+      const result = {
+        jobId,
+        status: state,
+        stage: toText(body.stage, 60),
+        elapsedSec: body.startTime ? Math.max(0, Math.floor((Date.now() - Number(body.startTime)) / 1e3)) : 0,
+        query: toText(body.query, 100),
+        error,
+        loginRequired: state === "error" && isLoginError(error),
+        savePath: toText(body.savePath || body.anticipatedSavePath, 500),
+        clusters: []
+      };
+      if (state === "completed") {
+        result.clusters = (Array.isArray(body.data) ? body.data : []).slice(0, MAX_INSIGHT_CLUSTERS).map(normalizeInsightCluster);
+        result.totalClusters = Array.isArray(body.data) ? body.data.length : 0;
+      }
+      return result;
+    }
+    var AUTH_TIMEOUT_MS = 8e3;
+    function webUrl() {
+      return String(process.env.GECHO_WEB_URL || "https://gecho.ai").replace(/\/$/, "");
+    }
+    async function getAuthState() {
+      const loginUrl = webUrl();
+      const base = { state: "unknown", loggedIn: false, avatarUrl: "", loginUrl };
+      const bridgeStatus = await getBridgeStatus();
+      if (!bridgeStatus.online || !bridgeStatus.extensionConnected) return { ...base, state: "offline" };
+      let res;
+      try {
+        res = await fetch(`${bridgeUrl()}/search`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "get_auth_state" }),
+          signal: AbortSignal.timeout(AUTH_TIMEOUT_MS)
+        });
+      } catch (_error) {
+        return base;
+      }
+      let body = {};
+      try {
+        body = await res.json();
+      } catch (_error) {
+      }
+      if (!res.ok || body.error) {
+        return /unsupported bridge action|ACTION_UNSUPPORTED/i.test(String(body.error || "")) ? { ...base, state: "unsupported" } : base;
+      }
+      const data = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? body.data : {};
+      if (typeof data.loggedIn !== "boolean") return base;
+      return {
+        ...base,
+        state: data.loggedIn ? "logged_in" : "logged_out",
+        loggedIn: data.loggedIn,
+        avatarUrl: /^https:\/\//.test(String(data.avatarUrl || "")) ? String(data.avatarUrl) : ""
+      };
+    }
+    module2.exports = { getBridgeStatus, searchTikTok, normalizeTikTokItem, startInsight, getInsightStatus, normalizeInsightCluster, getAuthState };
   }
 });
 
@@ -35283,6 +35410,7 @@ var html = readFileSync(join(__dirname, "workbench.html"), "utf8");
 var DEFAULT_RESULT_LIMIT = 20;
 var MAX_RESULT_LIMIT = 50;
 var MAX_QUERY_LENGTH = 100;
+var MAX_JOB_ID_LENGTH = 100;
 var uiMeta = {
   ui: { resourceUri: uri }
   // 全局侧栏入口只挂在打开工作台的工具上；搜索工具在对话里按需出现。
@@ -35318,8 +35446,57 @@ var tools = [
     },
     annotations: { readOnlyHint: false, openWorldHint: true, destructiveHint: false },
     _meta: uiMeta
+  },
+  {
+    name: "gecho_tiktok_insight",
+    title: "TikTok \u6D1E\u5BDF",
+    description: "\u5BF9\u5173\u952E\u8BCD\u505A TikTok \u5546\u673A\u6D1E\u5BDF\uFF08\u9700\u6C42\u7C07\u3001\u70ED\u8BCD\u3001\u4EE3\u8868\u89C6\u9891\u3001\u5404\u5E73\u53F0\u4EF7\u683C\uFF09\u3002\u8017\u65F6\u6570\u5206\u949F\uFF0C\u9700\u8981 Gecho \u6D4F\u89C8\u5668\u6269\u5C55\u5DF2\u8FDE\u63A5\u5E76\u5DF2\u767B\u5F55\uFF1A\u8C03\u7528\u540E\u7ACB\u5373\u8FD4\u56DE jobId\uFF0C\u518D\u7528 gecho_insight_status \u8F6E\u8BE2\u76F4\u5230\u5B8C\u6210\u3002",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: MAX_QUERY_LENGTH, description: "\u8981\u6D1E\u5BDF\u7684\u5173\u952E\u8BCD\uFF0C\u4F8B\u5982 '\u6237\u5916\u91CE\u9910\u57AB'" }
+      },
+      required: ["query"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: false, openWorldHint: true, destructiveHint: false },
+    _meta: uiMeta
+  },
+  {
+    name: "gecho_insight_status",
+    title: "\u67E5\u8BE2\u6D1E\u5BDF\u8FDB\u5EA6",
+    description: "\u6309 jobId \u67E5\u8BE2 gecho_tiktok_insight \u7684\u8FDB\u5EA6\u4E0E\u7ED3\u679C\u3002\u72B6\u6001\u4E3A running \u65F6\uFF0C\u7B49\u5F85 20-30 \u79D2\u518D\u67E5\u8BE2\uFF1Bcompleted \u65F6\u8FD4\u56DE\u9700\u6C42\u7C07\u6458\u8981\u3002",
+    inputSchema: {
+      type: "object",
+      properties: {
+        jobId: { type: "string", minLength: 1, maxLength: MAX_JOB_ID_LENGTH, description: "gecho_tiktok_insight \u8FD4\u56DE\u7684 jobId" }
+      },
+      required: ["jobId"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
+    _meta: uiMeta
   }
 ];
+tools.push(
+  {
+    name: "gecho_auth_status",
+    title: "\u67E5\u8BE2\u767B\u5F55\u72B6\u6001",
+    description: "\u67E5\u8BE2 Gecho \u8D26\u53F7\u662F\u5426\u5DF2\u5728\u6D4F\u89C8\u5668\u6269\u5C55\u4E2D\u767B\u5F55\uFF08\u767B\u5F55\u5728 Gecho \u5B98\u7F51\u5B8C\u6210\uFF0C\u6269\u5C55\u81EA\u52A8\u540C\u6B65\uFF09\u3002",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
+    _meta: uiMeta
+  },
+  {
+    name: "gecho_login",
+    title: "\u767B\u5F55 Gecho",
+    description: "\u8FD4\u56DE Gecho \u5B98\u7F51\u767B\u5F55\u5730\u5740\uFF1A\u8BF7\u7528\u6237\u5728\u6D4F\u89C8\u5668\u6253\u5F00\u5E76\u5B8C\u6210\u767B\u5F55\uFF08Google \u6216\u5FAE\u4FE1\uFF09\uFF0C\u767B\u5F55\u540E\u6269\u5C55\u4F1A\u81EA\u52A8\u540C\u6B65\uFF0C\u518D\u7528 gecho_auth_status \u786E\u8BA4\u3002",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
+    _meta: uiMeta
+  }
+);
+var toolNames = tools.map((tool) => tool.name);
 function fail(message) {
   return { content: [{ type: "text", text: `\u274C ${message}` }], isError: true };
 }
@@ -35337,15 +35514,60 @@ function formatItemLine(item, index) {
   const title = item.title.replace(/\s+/g, " ").slice(0, 60);
   return `${index + 1}. @${item.author || "?"} \u8D5E${item.likeCount} \u8BC4${item.commentCount} \u64AD${item.playCount} ${title}`;
 }
+function parseQuery(args) {
+  const query = typeof args?.query === "string" ? args.query.trim() : "";
+  if (!query) return { error: "query \u4E0D\u80FD\u4E3A\u7A7A\u3002" };
+  if (query.length > MAX_QUERY_LENGTH) return { error: `query \u4E0D\u80FD\u8D85\u8FC7 ${MAX_QUERY_LENGTH} \u4E2A\u5B57\u7B26\u3002` };
+  return { query };
+}
+function authSummary(auth) {
+  switch (auth.state) {
+    case "logged_in":
+      return "Gecho \u8D26\u53F7\u5DF2\u767B\u5F55\u3002";
+    case "logged_out":
+      return "Gecho \u8D26\u53F7\u672A\u767B\u5F55\uFF08\u91C7\u96C6\u548C\u6D1E\u5BDF\u9700\u8981\u767B\u5F55\uFF0C\u8BF7\u4F7F\u7528 gecho_login\uFF09\u3002";
+    case "unsupported":
+      return "\u65E0\u6CD5\u67E5\u8BE2\u767B\u5F55\u72B6\u6001\uFF08\u6269\u5C55\u7248\u672C\u8F83\u65E7\uFF0C\u8BF7\u66F4\u65B0\u6269\u5C55\uFF09\u3002";
+    default:
+      return "\u767B\u5F55\u72B6\u6001\u672A\u77E5\u3002";
+  }
+}
+async function loginBlock(what) {
+  const auth = await bridge.getAuthState();
+  if (auth.state !== "logged_out") return null;
+  return {
+    content: [{ type: "text", text: `\u274C Gecho \u8D26\u53F7\u672A\u767B\u5F55\uFF0C\u65E0\u6CD5${what}\u3002\u8BF7\u5148\u767B\u5F55\uFF1A${auth.loginUrl}\uFF08\u767B\u5F55\u540E\u7528 gecho_auth_status \u786E\u8BA4\uFF09\u3002` }],
+    structuredContent: { kind: "auth", ...auth, loginRequired: true },
+    isError: true
+  };
+}
+function formatInsightText(insight) {
+  if (insight.status === "running") {
+    return `\u6D1E\u5BDF\u8FDB\u884C\u4E2D\uFF08\u9636\u6BB5 ${insight.stage || "\u6392\u961F"}\uFF0C\u5DF2 ${insight.elapsedSec} \u79D2\uFF09\u3002\u8BF7\u7B49\u5F85 20-30 \u79D2\u540E\u7528 gecho_insight_status \u518D\u6B21\u67E5\u8BE2\uFF0CjobId=${insight.jobId}`;
+  }
+  if (insight.status === "error") {
+    return insight.loginRequired ? `\u6D1E\u5BDF\u5931\u8D25\uFF1AGecho \u6D4F\u89C8\u5668\u6269\u5C55\u672A\u767B\u5F55\u3002\u8BF7\u5728\u6269\u5C55\u91CC\u767B\u5F55 Gecho \u540E\u91CD\u65B0\u53D1\u8D77\u3002\uFF08${insight.error}\uFF09` : `\u6D1E\u5BDF\u5931\u8D25\uFF1A${insight.error}`;
+  }
+  const lines = insight.clusters.map((c, i) => {
+    const keywords = c.keywords.slice(0, 4).map((k) => k.keyword).join("\u3001");
+    return `${i + 1}. ${c.productName || "\uFF08\u672A\u547D\u540D\uFF09"}\uFF1A${c.demand.slice(0, 80)}${keywords ? `\uFF5C\u70ED\u8BCD ${keywords}` : ""}`;
+  });
+  return `\u6D1E\u5BDF\u5B8C\u6210\uFF1A\u300C${insight.query}\u300D\u5171 ${insight.totalClusters} \u4E2A\u9700\u6C42\u7C07\u3002${insight.savePath ? `
+\u5B8C\u6574\u6570\u636E\uFF1A${insight.savePath}` : ""}
+${lines.join("\n")}`;
+}
 async function callTool(name, args) {
   if (name === "open_gecho") {
     const status = await bridge.getBridgeStatus();
-    const text = !status.online ? "Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0C\u4F46\u672C\u673A Bridge \u672A\u8FD0\u884C\u3002" : status.extensionConnected ? `Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0C\u6D4F\u89C8\u5668\u6269\u5C55\u5DF2\u8FDE\u63A5\uFF08${status.browser || "\u672A\u77E5\u6D4F\u89C8\u5668"}\uFF09\u3002` : "Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0CBridge \u5DF2\u8FD0\u884C\uFF0C\u4F46\u6D4F\u89C8\u5668\u6269\u5C55\u5C1A\u672A\u8FDE\u63A5\u3002";
-    return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge: status } };
+    const auth = await bridge.getAuthState();
+    const text = !status.online ? "Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0C\u4F46\u672C\u673A Bridge \u672A\u8FD0\u884C\u3002" : status.extensionConnected ? `Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0C\u6D4F\u89C8\u5668\u6269\u5C55\u5DF2\u8FDE\u63A5\uFF08${status.browser || "\u672A\u77E5\u6D4F\u89C8\u5668"}\uFF09\uFF0C${authSummary(auth)}` : "Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0CBridge \u5DF2\u8FD0\u884C\uFF0C\u4F46\u6D4F\u89C8\u5668\u6269\u5C55\u5C1A\u672A\u8FDE\u63A5\u3002";
+    return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge: status, auth } };
   }
   if (name === "gecho_tiktok_search") {
     const parsed = parseSearchArgs(args);
     if (parsed.error) return fail(parsed.error);
+    const blocked = await loginBlock("\u641C\u7D22");
+    if (blocked) return blocked;
     try {
       const result = await bridge.searchTikTok(parsed);
       const partial = result.meta?.status === "partial" ? `\uFF08\u90E8\u5206\u7ED3\u679C${result.meta.reason ? `\uFF1A${result.meta.reason}` : ""}\uFF09` : "";
@@ -35358,6 +35580,59 @@ async function callTool(name, args) {
 ${lines}`
         }],
         structuredContent: { kind: "search", query: parsed.query, ...result }
+      };
+    } catch (error) {
+      return fail(error.message);
+    }
+  }
+  if (name === "gecho_auth_status") {
+    const auth = await bridge.getAuthState();
+    return {
+      content: [{ type: "text", text: `${authSummary(auth)}${auth.state === "logged_out" ? `\u767B\u5F55\u5730\u5740\uFF1A${auth.loginUrl}` : ""}` }],
+      structuredContent: { kind: "auth", ...auth }
+    };
+  }
+  if (name === "gecho_login") {
+    const auth = await bridge.getAuthState();
+    if (auth.state === "logged_in") {
+      return { content: [{ type: "text", text: "Gecho \u8D26\u53F7\u5DF2\u767B\u5F55\uFF0C\u65E0\u9700\u91CD\u590D\u767B\u5F55\u3002" }], structuredContent: { kind: "auth", ...auth } };
+    }
+    return {
+      content: [{
+        type: "text",
+        text: `\u8BF7\u5728\u6D4F\u89C8\u5668\u6253\u5F00 ${auth.loginUrl} \u5E76\u767B\u5F55 Gecho\uFF08Google \u6216\u5FAE\u4FE1\u626B\u7801\uFF09\u3002\u767B\u5F55\u540E\u6D4F\u89C8\u5668\u6269\u5C55\u4F1A\u81EA\u52A8\u540C\u6B65\uFF0C\u4E4B\u540E\u7528 gecho_auth_status \u786E\u8BA4\u3002`
+      }],
+      structuredContent: { kind: "auth", ...auth, loginRequested: true }
+    };
+  }
+  if (name === "gecho_tiktok_insight") {
+    const parsed = parseQuery(args);
+    if (parsed.error) return fail(parsed.error);
+    const blocked = await loginBlock("\u6D1E\u5BDF");
+    if (blocked) return blocked;
+    try {
+      const { jobId } = await bridge.startInsight(parsed);
+      return {
+        content: [{
+          type: "text",
+          text: `\u6D1E\u5BDF\u4EFB\u52A1\u5DF2\u542F\u52A8\uFF1A\u300C${parsed.query}\u300D\uFF0CjobId=${jobId}\u3002\u901A\u5E38\u9700\u8981\u6570\u5206\u949F\uFF0C\u8BF7\u6BCF\u9694 20-30 \u79D2\u7528 gecho_insight_status \u67E5\u8BE2\u3002`
+        }],
+        structuredContent: { kind: "insight_job", jobId, query: parsed.query }
+      };
+    } catch (error) {
+      return fail(error.message);
+    }
+  }
+  if (name === "gecho_insight_status") {
+    const jobId = typeof args?.jobId === "string" ? args.jobId.trim() : "";
+    if (!jobId || jobId.length > MAX_JOB_ID_LENGTH) return fail("jobId \u65E0\u6548\u3002");
+    try {
+      const insight = await bridge.getInsightStatus(jobId);
+      return {
+        content: [{ type: "text", text: formatInsightText(insight) }],
+        structuredContent: { kind: "insight", ...insight },
+        // 失败状态仍带结构化数据，界面据此展示登录提示等；模型靠 isError 识别失败。
+        ...insight.status === "error" ? { isError: true } : {}
       };
     } catch (error) {
       return fail(error.message);
@@ -35434,4 +35709,4 @@ if (require.main === module && process.argv.includes("--stdio")) {
     console.log(`Gecho MCP App: http://127.0.0.1:${http.address().port}/mcp`);
   });
 }
-module.exports = { createHttpServer, createMcpServer, callTool };
+module.exports = { createHttpServer, createMcpServer, callTool, toolNames };

@@ -5,52 +5,180 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gecho 工作台</title>
   <style>
-    :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
-    body { margin: 0; background: Canvas; color: CanvasText; }
-    main { box-sizing: border-box; max-width: 760px; margin: auto; padding: 16px 20px 24px; }
-    body[data-mode="fullscreen"] main { padding-block: clamp(32px, 8vw, 72px); }
+    /* 设计变量取自 gecho-web（src/app/globals.scss、design-system catalog），浅/深色跟随宿主。 */
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f8fb; --surface: #ffffff; --surface-2: #f7f7f8; --surface-3: #e6ebf1;
+      --ink: #15171c; --ink-2: #3e4450; --muted: #6f7784; --line: #dde3ea; --line-2: #cfd7e1;
+      --accent: #4d5ff7; --accent-soft: rgba(77, 95, 247, .10); --accent-ink: #ffffff;
+      --danger: #d92d20; --danger-soft: rgba(217, 45, 32, .10);
+      --warn: #b7791f; --warn-soft: rgba(217, 154, 0, .12); --ok: #19a86b;
+      --shadow: 0 1px 2px rgba(17, 24, 39, .04);
+      font: 14px/1.6 "MiSans", system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0a0a0b; --surface: #161618; --surface-2: #202024; --surface-3: #29292f;
+        --ink: #f4f4f6; --ink-2: #d4d4d8; --muted: #a1a1aa; --line: #303036; --line-2: #3b3b43;
+        --accent: #7c89ff; --accent-soft: rgba(124, 137, 255, .16); --accent-ink: #0a0a0b;
+        --danger: #f04438; --danger-soft: rgba(240, 68, 56, .16);
+        --warn: #ffb02e; --warn-soft: rgba(255, 176, 46, .14); --ok: #2fd67f;
+        --shadow: 0 1px 4px rgba(0, 0, 0, .4);
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0a0a0b; --surface: #161618; --surface-2: #202024; --surface-3: #29292f;
+      --ink: #f4f4f6; --ink-2: #d4d4d8; --muted: #a1a1aa; --line: #303036; --line-2: #3b3b43;
+      --accent: #7c89ff; --accent-soft: rgba(124, 137, 255, .16); --accent-ink: #0a0a0b;
+      --danger: #f04438; --danger-soft: rgba(240, 68, 56, .16);
+      --warn: #ffb02e; --warn-soft: rgba(255, 176, 46, .14); --ok: #2fd67f;
+      --shadow: 0 1px 4px rgba(0, 0, 0, .4);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: transparent; color: var(--ink); }
+    [hidden] { display: none !important; }
+    svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+    .shell { max-width: 960px; margin: auto; padding: 14px; }
+    body[data-mode="fullscreen"] { background: var(--bg); min-height: 100vh; }
+    body[data-mode="fullscreen"] .shell { padding: 28px 24px 48px; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 14px; }
+    body[data-mode="fullscreen"] .panel { padding: 24px; border-radius: 20px; }
+
     header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .app-name { margin: 0; font-weight: 700; font-size: 1.1rem; }
-    body[data-mode="fullscreen"] .app-name { font-size: 1.5rem; }
-    .pill { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; opacity: .85; }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: #999; }
-    .dot[data-state="ok"] { background: #19a86b; }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--ink); }
+    .brand svg.logo { height: 20px; width: auto; }
+    body[data-mode="fullscreen"] .brand svg.logo { height: 26px; }
+    .brand small { color: var(--muted); font-size: 12px; }
+    .head-right { display: flex; align-items: center; gap: 8px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2);
+      padding: 3px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+    .dot[data-state="ok"] { background: var(--ok); }
     .dot[data-state="warn"] { background: #d99a00; }
-    .dot[data-state="bad"] { background: #d64545; }
-    form { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 6px; }
-    input, select, button { font: inherit; padding: 7px 10px; border-radius: 8px;
-      border: 1px solid color-mix(in srgb, CanvasText 28%, transparent); background: Canvas; color: CanvasText; }
-    input[type="search"] { flex: 1 1 200px; min-width: 0; }
-    button { cursor: pointer; }
-    button.primary { background: CanvasText; color: Canvas; border-color: CanvasText; }
+    .dot[data-state="bad"] { background: var(--danger); }
+    .avatar { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+
+    button { font: inherit; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 36px; padding: 0 14px; border-radius: 12px; cursor: pointer; transition: background .12s, opacity .12s;
+      border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); }
+    button:hover:not(:disabled) { background: var(--surface-2); }
     button:disabled { opacity: .5; cursor: progress; }
-    .note { min-height: 1.4em; margin: 6px 0; font-size: .85rem; opacity: .8; }
-    .note.error { color: #d64545; opacity: 1; }
-    ol { list-style: none; margin: 0; padding: 0; }
-    li { padding: 10px 0; border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent); }
-    .title { margin: 0 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; opacity: .75; align-items: center; }
-    .meta button { padding: 2px 8px; font-size: .8rem; }
+    button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    button.primary:hover:not(:disabled) { opacity: .88; background: var(--ink); }
+    button.accent { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    button.accent:hover:not(:disabled) { opacity: .9; background: var(--accent); }
+    button.ghost { border-color: transparent; background: transparent; color: var(--muted); height: 30px; padding: 0 8px; }
+    button.small { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+    body[data-mode="fullscreen"] button { height: 44px; padding: 0 20px; border-radius: 12px; }
+    body[data-mode="fullscreen"] button.ghost, body[data-mode="fullscreen"] button.small { height: 30px; padding: 0 10px; }
+
+    .banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--ink); }
+    .banner p { margin: 0; font-size: 13px; }
+    .banner .sub { color: var(--muted); font-size: 12px; }
+
+    form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .field { flex: 1 1 200px; min-width: 0; position: relative; display: flex; align-items: center; }
+    .field svg.i { position: absolute; left: 12px; color: var(--muted); pointer-events: none; }
+    input[type="search"] { width: 100%; font: inherit; height: 36px; padding: 0 12px 0 34px; border-radius: 12px;
+      border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); outline: none; }
+    input[type="search"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    body[data-mode="fullscreen"] input[type="search"] { height: 44px; }
+    select { font: inherit; height: 36px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); }
+    body[data-mode="fullscreen"] select { height: 44px; }
+    body[data-mode="inline"] #limit { display: none; }
+
+    .note { min-height: 1.4em; margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+    .note.error { color: var(--danger); }
+    h2 { margin: 18px 0 4px; font-size: 14px; font-weight: 600; }
+    body[data-mode="fullscreen"] h2 { font-size: 18px; margin-top: 28px; }
+
+    ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+    body[data-mode="fullscreen"] ol { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    body[data-mode="inline"] #results li:nth-child(n+4) { display: none; }
+    body[data-mode="inline"] #insight-cards .card:nth-child(n+3) { display: none; }
+    li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+    .title { margin: 0 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; }
+    .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); align-items: center; }
+    .meta .author { color: var(--ink-2); }
+
+    #insight-cards { display: grid; gap: 8px; margin-top: 8px; }
+    body[data-mode="fullscreen"] #insight-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .card { padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
+    .card h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+    .card .demand { margin: 0 0 8px; color: var(--ink-2); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+    .chip { font-size: 12px; padding: 1px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+    .market { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .videos { display: grid; gap: 6px; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); }
+    .video { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
+    .video span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    body[data-mode="inline"] .video:nth-child(n+3) { display: none; }
+
+    .more { margin-top: 8px; text-align: center; }
+    body[data-mode="fullscreen"] .more { display: none; }
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 560px) { body[data-mode="fullscreen"] ol, body[data-mode="fullscreen"] #insight-cards { grid-template-columns: 1fr; } }
   </style>
 </head>
-<body>
-  <main>
-    <header>
-      <p class="app-name" id="app-name">Gecho 工作台</p>
-      <span class="pill"><i class="dot" id="dot"></i><span id="bridge">检测连接中…</span></span>
-    </header>
-    <form id="form">
-      <input type="search" id="query" placeholder="输入 TikTok 搜索关键词" maxlength="100" autocomplete="off" required>
-      <select id="limit" aria-label="返回条数">
-        <option value="10">10 条</option>
-        <option value="20" selected>20 条</option>
-        <option value="50">50 条</option>
-      </select>
-      <button class="primary" id="submit" type="submit">搜索</button>
-    </form>
-    <p class="note" id="note" role="status"></p>
-    <ol id="results"></ol>
-  </main>
+<body data-mode="inline">
+  <div class="shell">
+    <div class="panel">
+      <header>
+        <div class="brand"><svg class="logo" role="img" aria-label="Gecho" width="78" height="22" viewBox="0 0 78 22" fill="none" xmlns="http://www.w3.org/2000/svg"> <g clip-path="url(#clip0_2197_16064)"> <path fill-rule="evenodd" clip-rule="evenodd" d="M0.759766 8.17694C0.759766 7.79789 1.07426 7.49063 1.46221 7.49063H2.58613C4.91383 7.49063 6.8008 5.64694 6.8008 3.37263V2.20586C6.8008 1.82681 7.1153 1.51953 7.50325 1.51953H11.7179C12.1059 1.51953 12.4204 1.82681 12.4204 2.20586V3.37263C12.4204 8.67935 8.01743 12.9813 2.58613 12.9813H1.46221C1.07426 12.9813 0.759766 12.674 0.759766 12.2949V8.17694Z" fill="url(#paint0_linear_2197_16064)"/> <path fill-rule="evenodd" clip-rule="evenodd" d="M18.8127 12.4333C18.8127 12.8123 18.4982 13.1196 18.1102 13.1196H16.7053C14.3776 13.1196 12.4907 14.9633 12.4907 17.2376V18.4043C12.4907 18.7834 12.1762 19.0907 11.7882 19.0907H7.57352C7.18557 19.0907 6.87109 18.7834 6.87109 18.4043V17.2376C6.87109 11.9308 11.274 7.62891 16.7053 7.62891H18.1102C18.4982 7.62891 18.8127 7.93619 18.8127 8.31526V12.4333Z" fill="url(#paint1_linear_2197_16064)"/> <path d="M76.4064 11.8507C76.4064 12.7868 76.224 13.6014 75.8593 14.2943C75.4946 14.9751 74.9779 15.504 74.3092 15.8809C73.6406 16.2577 72.8503 16.4462 71.9385 16.4462C71.0389 16.4462 70.2487 16.2638 69.5679 15.8991C68.8992 15.5222 68.3825 14.9873 68.0178 14.2943C67.6531 13.6014 67.4707 12.7868 67.4707 11.8507C67.4707 10.9024 67.6531 10.0879 68.0178 9.40706C68.3947 8.72624 68.9174 8.20348 69.5861 7.83876C70.2669 7.46188 71.0511 7.27344 71.9385 7.27344C72.8382 7.27344 73.6223 7.46188 74.291 7.83876C74.9596 8.21563 75.4763 8.74448 75.8411 9.42529C76.2179 10.1061 76.4064 10.9146 76.4064 11.8507ZM71.9385 9.09704C71.2942 9.09704 70.7775 9.34019 70.3885 9.82649C70.0116 10.3128 69.8232 10.9875 69.8232 11.8507C69.8232 12.726 70.0055 13.4068 70.3702 13.8931C70.7471 14.3673 71.2699 14.6043 71.9385 14.6043C72.6072 14.6043 73.1239 14.3612 73.4886 13.8749C73.8655 13.3886 74.0539 12.7139 74.0539 11.8507C74.0539 10.9875 73.8655 10.3128 73.4886 9.82649C73.1117 9.34019 72.595 9.09704 71.9385 9.09704Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M65.5668 12.4875H63.2509V10.828C63.2509 10.2202 63.0867 9.78251 62.7585 9.51504C62.4424 9.23542 62.0351 9.09561 61.5367 9.09561C61.1112 9.09561 60.7282 9.17464 60.3878 9.33268C60.0474 9.49073 59.7556 9.67309 59.5125 9.87977L59.3848 8.01969C59.6766 7.83733 60.0352 7.66712 60.4607 7.50908C60.8984 7.35103 61.3908 7.27201 61.9379 7.27201C63.032 7.27201 63.9074 7.55771 64.5639 8.1291C65.2325 8.7005 65.5668 9.56367 65.5668 10.7186V12.4875ZM57.543 11.3569H59.8589V16.153C59.7617 16.1773 59.6158 16.2077 59.4213 16.2442C59.2389 16.2806 59.0322 16.2989 58.8013 16.2989C58.3757 16.2989 58.0597 16.2198 57.853 16.0618C57.6463 15.9037 57.543 15.6241 57.543 15.2229V11.3569ZM63.2509 11.3569L65.5668 11.3751V16.153C65.4696 16.1773 65.3237 16.2077 65.1292 16.2442C64.9468 16.2806 64.7462 16.2989 64.5274 16.2989C64.0897 16.2989 63.7675 16.2198 63.5609 16.0618C63.3542 15.9037 63.2509 15.6241 63.2509 15.2229V11.3569ZM59.8589 12.5422H57.543V4.31776C57.6402 4.28129 57.7861 4.2509 57.9806 4.22658C58.1752 4.19011 58.3818 4.17188 58.6007 4.17188C59.0383 4.17188 59.3544 4.2509 59.5489 4.40894C59.7556 4.55483 59.8589 4.83445 59.8589 5.2478V12.5422Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M53.1412 9.11528C52.4239 9.11528 51.816 9.35235 51.3176 9.82649C50.8313 10.3006 50.5881 10.9814 50.5881 11.8689C50.5881 12.7564 50.8252 13.4312 51.2993 13.8931C51.7735 14.3551 52.3874 14.5861 53.1412 14.5861C53.5667 14.5861 53.9375 14.5314 54.2536 14.422C54.5697 14.3004 54.8432 14.1728 55.0742 14.039C55.2566 14.1606 55.3964 14.3004 55.4936 14.4584C55.5909 14.6043 55.6395 14.7867 55.6395 15.0055C55.6395 15.4189 55.3903 15.7593 54.8918 16.0268C54.4055 16.2942 53.7551 16.4279 52.9406 16.4279C52.0166 16.4279 51.196 16.2577 50.4787 15.9173C49.7736 15.5769 49.2265 15.0724 48.8375 14.4037C48.4484 13.7229 48.2539 12.878 48.2539 11.8689C48.2539 10.8477 48.4606 9.99669 48.8739 9.31588C49.2994 8.63506 49.8648 8.12445 50.5699 7.78405C51.275 7.44364 52.0409 7.27344 52.8676 7.27344C53.6822 7.27344 54.3326 7.41933 54.8189 7.7111C55.3052 7.99072 55.5483 8.33721 55.5483 8.75056C55.5483 8.94508 55.4997 9.12136 55.4024 9.27941C55.3052 9.42529 55.1836 9.55295 55.0377 9.66236C54.8067 9.52863 54.5332 9.40706 54.2171 9.29764C53.9132 9.17607 53.5545 9.11528 53.1412 9.11528Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M39.955 13.0178L39.8456 11.3948L44.6964 10.6836C44.6599 10.2338 44.4836 9.84472 44.1675 9.51647C43.8514 9.17607 43.4016 9.00587 42.818 9.00587C42.198 9.00587 41.6874 9.21862 41.2862 9.64413C40.885 10.0696 40.6783 10.6775 40.6662 11.4677L40.7209 12.4525C40.8182 13.2062 41.1099 13.7655 41.5962 14.1302C42.0947 14.4828 42.7147 14.659 43.4563 14.659C43.9669 14.659 44.4411 14.5861 44.8787 14.4402C45.3164 14.2822 45.6629 14.118 45.9182 13.9478C46.0884 14.0451 46.2282 14.1788 46.3376 14.349C46.447 14.5192 46.5017 14.7016 46.5017 14.8961C46.5017 15.2122 46.3619 15.4918 46.0823 15.735C45.8027 15.966 45.4197 16.1422 44.9334 16.2638C44.4593 16.3854 43.9183 16.4462 43.3104 16.4462C42.3621 16.4462 41.5233 16.2699 40.7938 15.9173C40.0766 15.5648 39.5112 15.042 39.0979 14.349C38.6967 13.6439 38.4961 12.7807 38.4961 11.7595C38.4961 11.0058 38.6116 10.3493 38.8426 9.79001C39.0736 9.21862 39.3897 8.75056 39.7909 8.38584C40.192 8.00896 40.6479 7.72934 41.1586 7.54698C41.6813 7.36462 42.2345 7.27344 42.818 7.27344C43.6204 7.27344 44.3256 7.43756 44.9334 7.76581C45.5413 8.0819 46.0154 8.52565 46.3558 9.09704C46.6962 9.66844 46.8664 10.3249 46.8664 11.0665C46.8664 11.4069 46.7753 11.6623 46.5929 11.8325C46.4227 12.0027 46.1796 12.1121 45.8635 12.1607L39.955 13.0178Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M36.6483 10.79V14.6378C36.6483 14.9418 36.5815 15.1788 36.4477 15.349C36.314 15.5071 36.1134 15.6591 35.8459 15.8049C35.5177 15.9873 35.0557 16.1393 34.46 16.2608C33.8643 16.3946 33.2686 16.4614 32.6729 16.4614C31.5301 16.4614 30.4967 16.2608 29.5727 15.8597C28.6609 15.4463 27.9436 14.8141 27.4209 13.9631C26.8981 13.0999 26.6367 11.9997 26.6367 10.6624C26.6367 9.37369 26.9042 8.29776 27.4391 7.43459C27.974 6.55926 28.6913 5.90276 29.591 5.46509C30.4906 5.02743 31.4875 4.80859 32.5817 4.80859C33.3111 4.80859 33.9494 4.88762 34.4965 5.04566C35.0435 5.19155 35.463 5.39823 35.7548 5.66569C36.0587 5.92099 36.2107 6.20669 36.2107 6.52278C36.2107 6.76593 36.1438 6.97869 36.0101 7.16105C35.8885 7.34341 35.7365 7.48322 35.5542 7.58048C35.2381 7.38596 34.849 7.19752 34.387 7.01516C33.9372 6.8328 33.3901 6.74162 32.7458 6.74162C32.0407 6.74162 31.4085 6.89358 30.8493 7.19752C30.3022 7.50145 29.8706 7.9452 29.5545 8.52875C29.2384 9.11231 29.0804 9.81744 29.0804 10.6441C29.0804 11.5316 29.2384 12.2611 29.5545 12.8325C29.8706 13.4039 30.3022 13.8294 30.8493 14.109C31.3963 14.3886 32.0164 14.5284 32.7093 14.5284C33.0619 14.5284 33.3841 14.498 33.6758 14.4372C33.9676 14.3643 34.1925 14.2914 34.3506 14.2184V11.7018H32.0164C31.9556 11.5924 31.9009 11.4587 31.8522 11.3006C31.8036 11.1426 31.7793 10.9663 31.7793 10.7718C31.7793 10.4557 31.8522 10.2186 31.9981 10.0606C32.1562 9.90254 32.3568 9.82351 32.5999 9.82351H35.6636C35.9675 9.82351 36.2046 9.90861 36.3748 10.0788C36.5571 10.249 36.6483 10.4861 36.6483 10.79Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> </g> <defs> <linearGradient id="paint0_linear_2197_16064" x1="6.59008" y1="1.51953" x2="6.59008" y2="12.9813" gradientUnits="userSpaceOnUse"> <stop stop-color="#90E4F8" style="stop-color:#90E4F8;stop-color:color(display-p3 0.5647 0.8941 0.9725);stop-opacity:1;"/> <stop offset="1" stop-color="#4BE9FF" style="stop-color:#4BE9FF;stop-color:color(display-p3 0.2941 0.9137 1.0000);stop-opacity:1;"/> </linearGradient> <linearGradient id="paint1_linear_2197_16064" x1="8.41648" y1="19.0907" x2="17.4951" y2="7.42357" gradientUnits="userSpaceOnUse"> <stop stop-color="#598EFF" style="stop-color:#598EFF;stop-color:color(display-p3 0.3490 0.5569 1.0000);stop-opacity:1;"/> <stop offset="1" stop-color="#6366FF" style="stop-color:#6366FF;stop-opacity:1;"/> </linearGradient> <clipPath id="clip0_2197_16064"> <rect width="77.5033" height="21.2754" fill="white" style="fill:white;fill-opacity:1;"/> </clipPath> </defs> </svg><small id="app-sub">工作台</small></div>
+        <div class="head-right">
+          <span class="pill" id="pill"><i class="dot" id="dot"></i><span id="status">检测连接中…</span></span>
+          <button class="ghost" id="expand" type="button" title="在大页中打开" aria-label="展开">
+            <svg class="i" id="expand-icon" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="banner" id="login-banner" hidden>
+        <div>
+          <p id="login-title">登录 Gecho 后才能采集和洞察</p>
+          <p class="sub" id="login-sub">将在浏览器打开 Gecho 官网登录（Google 或微信），完成后这里会自动更新。</p>
+        </div>
+        <button class="accent small" id="login-btn" type="button">
+          <svg class="i" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg>
+          去官网登录
+        </button>
+      </div>
+
+      <form id="form">
+        <div class="field">
+          <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="search" id="query" placeholder="输入 TikTok 搜索关键词" maxlength="100" autocomplete="off" required>
+        </div>
+        <select id="limit" aria-label="返回条数">
+          <option value="10">10 条</option>
+          <option value="20" selected>20 条</option>
+          <option value="50">50 条</option>
+        </select>
+        <button class="primary" id="submit" type="submit">搜索</button>
+        <button id="insight-btn" type="button" title="对该关键词做商机洞察（需已登录，耗时数分钟）">
+          <svg class="i" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+          洞察
+        </button>
+      </form>
+      <p class="note" id="note" role="status"></p>
+
+      <section id="search-section" hidden>
+        <h2>搜索结果</h2>
+        <ol id="results"></ol>
+        <p class="more" id="results-more" hidden><button class="small" type="button" data-expand>展开查看全部</button></p>
+      </section>
+
+      <section id="insight" hidden>
+        <h2>商机洞察</h2>
+        <p class="note" id="insight-note" role="status"></p>
+        <div id="insight-cards"></div>
+        <p class="more" id="insight-more" hidden><button class="small" type="button" data-expand>展开查看全部</button></p>
+      </section>
+    </div>
+  </div>
   <script>
     const host = window.parent;
     const $ = id => document.getElementById(id);
@@ -58,6 +186,9 @@
     const pending = new Map();
     let nextId = 1;
     let busy = false;
+    let mode = "inline";
+    let auth = null;
+    let loginRequired = false;
 
     function send(message) { host.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
 
@@ -69,9 +200,24 @@
       });
     }
 
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function openLink(url) { return request("ui/open-link", { url }).catch(() => {}); }
+
     function setNote(text, isError = false) {
       $("note").textContent = text;
       $("note").classList.toggle("error", isError);
+    }
+
+    function setInsightNote(text, isError = false) {
+      $("insight").hidden = false;
+      $("insight-note").textContent = text;
+      $("insight-note").classList.toggle("error", isError);
     }
 
     function setBusy(value) {
@@ -80,68 +226,245 @@
       $("submit").textContent = value ? "采集中…" : "搜索";
     }
 
-    function updateView(context) {
-      const mode = context?.displayMode;
-      if (mode !== "inline" && mode !== "fullscreen") return;
-      document.body.dataset.mode = mode;
-      $("app-name").textContent = mode === "fullscreen" ? "Gecho 工作台（全屏）" : "Gecho 工作台";
-    }
-
-    function renderBridge(bridge) {
-      let state = "bad", text = "Bridge 未运行";
-      if (bridge?.online && bridge.extensionConnected) {
-        state = "ok"; text = `浏览器扩展已连接${bridge.browser ? `（${bridge.browser}）` : ""}`;
-      } else if (bridge?.online) {
-        state = "warn"; text = "Bridge 已运行，扩展未连接";
-      }
-      $("dot").dataset.state = state;
-      $("bridge").textContent = text;
-    }
-
     function textOf(result) {
       return (result?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n");
     }
 
-    function stat(label, value) {
-      const span = document.createElement("span");
-      span.textContent = `${label} ${fmt.format(value)}`;
-      return span;
+    // ---- 宿主：显示模式与主题 ----
+    function updateView(context) {
+      if (context?.theme === "light" || context?.theme === "dark") document.documentElement.dataset.theme = context.theme;
+      const next = context?.displayMode;
+      if (next !== "inline" && next !== "fullscreen") return;
+      mode = next;
+      document.body.dataset.mode = next;
+      $("app-sub").textContent = next === "fullscreen" ? "工作台（大页）" : "工作台";
+      $("expand").title = next === "fullscreen" ? "收起为小窗" : "在大页中打开";
+      $("expand-icon").innerHTML = next === "fullscreen"
+        ? '<path d="m14 10 7-7"/><path d="M20 10h-6V4"/><path d="m3 21 7-7"/><path d="M4 14h6v6"/>'
+        : '<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>';
     }
 
+    async function toggleMode() {
+      const target = mode === "fullscreen" ? "inline" : "fullscreen";
+      try {
+        const result = await request("ui/request-display-mode", { mode: target });
+        updateView({ displayMode: result?.mode || target });
+      } catch (_error) {
+        setNote("当前宿主不支持切换显示模式。");
+      }
+    }
+
+    // ---- 连接与登录状态 ----
+    let bridge = null;
+
+    function renderStatus() {
+      let state = "bad", text = "Bridge 未运行";
+      if (bridge?.online && bridge.extensionConnected) {
+        state = "ok"; text = "扩展已连接";
+        if (auth?.state === "logged_in") text += " · 已登录";
+        else if (auth?.state === "logged_out") { state = "warn"; text += " · 未登录"; }
+      } else if (bridge?.online) {
+        state = "warn"; text = "Bridge 已运行，扩展未连接";
+      }
+      $("dot").dataset.state = state;
+      $("status").textContent = text;
+      const old = $("pill").querySelector(".avatar");
+      if (old) old.remove();
+      if (auth?.state === "logged_in" && auth.avatarUrl) {
+        const img = el("img", "avatar");
+        img.alt = ""; img.referrerPolicy = "no-referrer"; img.src = auth.avatarUrl;
+        img.onerror = () => img.remove();
+        $("pill").prepend(img);
+      }
+      $("login-banner").hidden = !(auth?.state === "logged_out" || loginRequired);
+    }
+
+    function applyAuth(next) {
+      auth = next;
+      if (next.state === "logged_in") { loginRequired = false; stopLoginWait(); }
+      else if (next.state === "logged_out") loginRequired = true;
+      renderStatus();
+    }
+
+    let loginTimer = null;
+    let loginDeadline = 0;
+
+    function stopLoginWait() {
+      clearTimeout(loginTimer);
+      loginTimer = null;
+      $("login-btn").disabled = false;
+      $("login-sub").textContent = "将在浏览器打开 Gecho 官网登录（Google 或微信），完成后这里会自动更新。";
+    }
+
+    function waitForLogin() {
+      loginDeadline = Date.now() + 5 * 60 * 1000;
+      $("login-btn").disabled = true;
+      $("login-sub").textContent = "已在浏览器打开 Gecho，登录完成后这里会自动更新…";
+      const tick = async () => {
+        if (Date.now() > loginDeadline) { stopLoginWait(); return; }
+        try {
+          const result = await request("tools/call", { name: "gecho_auth_status", arguments: {} });
+          if (result?.structuredContent?.kind === "auth") applyAuth(result.structuredContent);
+        } catch (_error) { /* 下一轮再试 */ }
+        if (loginTimer !== null && !(auth?.state === "logged_in")) loginTimer = setTimeout(tick, 3000);
+      };
+      loginTimer = setTimeout(tick, 3000);
+    }
+
+    async function startLogin() {
+      $("login-btn").disabled = true;
+      try {
+        const result = await request("tools/call", { name: "gecho_login", arguments: {} });
+        const data = result?.structuredContent;
+        if (data?.kind !== "auth") { $("login-btn").disabled = false; return; }
+        applyAuth(data);
+        if (data.state === "logged_in") return;
+        await openLink(data.loginUrl);
+        // 只有确认「未登录」时才能轮询到变化；旧扩展等情形只打开官网，登录后用户自行重试。
+        if (data.state === "logged_out") waitForLogin(); else $("login-btn").disabled = false;
+      } catch (error) {
+        $("login-btn").disabled = false;
+        setNote(`打开登录失败：${error?.message || "未知错误"}`, true);
+      }
+    }
+
+    // ---- 搜索结果 ----
+    function stat(label, value) { return el("span", "", `${label} ${fmt.format(value)}`); }
+
     function renderItems(items) {
+      $("search-section").hidden = false;
       const list = $("results");
       list.replaceChildren();
       for (const item of items) {
-        const li = document.createElement("li");
-        const title = document.createElement("p");
-        title.className = "title";
-        title.textContent = item.title || "（无标题）";
-        const meta = document.createElement("div");
-        meta.className = "meta";
-        const author = document.createElement("span");
-        author.textContent = `@${item.author || "?"}`;
-        meta.append(author, stat("赞", item.likeCount), stat("评论", item.commentCount),
-          stat("播放", item.playCount));
+        const li = el("li");
+        li.append(el("p", "title", item.title || "（无标题）"));
+        const meta = el("div", "meta");
+        meta.append(el("span", "author", `@${item.author || "?"}`),
+          stat("赞", item.likeCount), stat("评论", item.commentCount), stat("播放", item.playCount));
         if (item.videoUrl) {
-          const open = document.createElement("button");
+          const open = el("button", "ghost small", "打开视频");
           open.type = "button";
-          open.textContent = "打开视频";
-          open.onclick = () => request("ui/open-link", { url: item.videoUrl }).catch(() => {});
+          open.onclick = () => openLink(item.videoUrl);
           meta.append(open);
         }
-        li.append(title, meta);
+        li.append(meta);
         list.append(li);
+      }
+      $("results-more").hidden = items.length <= 3;
+    }
+
+    // ---- 洞察 ----
+    const marketNames = { amazon: "亚马逊", tiktok: "TikTok 小店", taobao: "淘宝", ali1688: "1688" };
+
+    function renderClusters(clusters) {
+      const box = $("insight-cards");
+      box.replaceChildren();
+      for (const c of clusters) {
+        const card = el("div", "card");
+        card.append(el("h3", "", c.productName || "（未命名需求）"));
+        if (c.demand) card.append(el("p", "demand", c.demand));
+        if (c.keywords.length) {
+          const chips = el("div", "chips");
+          for (const k of c.keywords) chips.append(el("span", "chip", k.keyword));
+          card.append(chips);
+        }
+        const markets = Object.entries(c.markets).map(([key, m]) =>
+          `${marketNames[key] || key} ${fmt.format(m.totalResults)} 个商品 · 均价 ${m.avgPrice.toFixed(1)}`);
+        if (markets.length) {
+          const row = el("div", "market");
+          for (const text of markets) row.append(el("span", "", text));
+          card.append(row);
+        }
+        if (c.videos.length) {
+          const videos = el("div", "videos");
+          for (const v of c.videos) {
+            const row = el("div", "video");
+            row.append(el("span", "", `${v.title || "（无标题）"}　赞 ${fmt.format(v.likeCount)}`));
+            if (v.videoUrl) {
+              const open = el("button", "ghost small", "打开");
+              open.type = "button";
+              open.onclick = () => openLink(v.videoUrl);
+              row.append(open);
+            }
+            videos.append(row);
+          }
+          card.append(videos);
+        }
+        box.append(card);
+      }
+      $("insight-more").hidden = clusters.length <= 2;
+    }
+
+    let pollTimer = null;
+    let pollingJob = "";
+
+    function stopPolling() {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+      pollingJob = "";
+      $("insight-btn").disabled = false;
+    }
+
+    function pollInsight(jobId) {
+      if (pollingJob === jobId) return;
+      clearTimeout(pollTimer);
+      pollingJob = jobId;
+      $("insight-btn").disabled = true;
+      const tick = async () => {
+        try {
+          // render() 收到 insight 结果后会在状态终结时调用 stopPolling。
+          render(await request("tools/call", { name: "gecho_insight_status", arguments: { jobId } }));
+        } catch (error) {
+          stopPolling();
+          setInsightNote(`查询洞察进度失败：${error?.message || "未知错误"}`, true);
+          return;
+        }
+        if (pollingJob === jobId) pollTimer = setTimeout(tick, 5000);
+      };
+      tick();
+    }
+
+    function renderInsight(data) {
+      if (data.status === "running") {
+        setInsightNote(`洞察进行中…已 ${data.elapsedSec} 秒${data.stage ? `（${data.stage}）` : ""}，通常需要数分钟。`);
+        $("insight-cards").replaceChildren();
+        pollInsight(data.jobId);
+      } else if (data.status === "error") {
+        stopPolling();
+        if (data.loginRequired) {
+          loginRequired = true;
+          renderStatus();
+          setInsightNote("洞察需要登录：请先登录 Gecho，然后重试。", true);
+        } else {
+          setInsightNote(`洞察失败：${data.error}`, true);
+        }
+      } else {
+        stopPolling();
+        setInsightNote(data.clusters.length
+          ? `「${data.query}」洞察完成，共 ${data.totalClusters} 个需求簇。`
+          : `「${data.query}」洞察完成，但没有需求簇。`);
+        renderClusters(data.clusters);
       }
     }
 
+    // ---- 工具结果分发 ----
     function render(result) {
       const data = result?.structuredContent;
-      if (result?.isError) {
-        setNote(textOf(result) || "操作失败。", true);
+      if (data?.kind === "insight") return renderInsight(data);
+      if (data?.kind === "insight_job") {
+        $("query").value = data.query || $("query").value;
+        setInsightNote("洞察任务已启动，正在等待结果…");
+        return pollInsight(data.jobId);
+      }
+      if (data?.kind === "auth") {
+        applyAuth(data);
+        if (result.isError) setNote(textOf(result), true);
         return;
       }
+      if (result?.isError) { setNote(textOf(result) || "操作失败。", true); return; }
       if (data?.kind === "status") {
-        renderBridge(data.bridge);
+        bridge = data.bridge;
+        if (data.auth) applyAuth(data.auth); else renderStatus();
       } else if (data?.kind === "search" && Array.isArray(data.items)) {
         $("query").value = data.query || $("query").value;
         renderItems(data.items);
@@ -172,9 +495,33 @@
         setNote(`调用失败：${error?.message || "未知错误"}`, true);
       } finally {
         setBusy(false);
-        callTool("open_gecho", {}).catch(() => {});
       }
     });
+
+    $("insight-btn").addEventListener("click", async () => {
+      const query = $("query").value.trim();
+      if (!query || pollingJob) return;
+      $("insight-btn").disabled = true;
+      setInsightNote("正在启动洞察任务…");
+      $("insight-cards").replaceChildren();
+      try {
+        const result = await request("tools/call", { name: "gecho_tiktok_insight", arguments: { query } });
+        if (result?.isError) {
+          render(result);
+          setInsightNote(textOf(result) || "启动洞察失败。", true);
+          $("insight-btn").disabled = false;
+        } else {
+          render(result);
+        }
+      } catch (error) {
+        setInsightNote(`调用失败：${error?.message || "未知错误"}`, true);
+        $("insight-btn").disabled = false;
+      }
+    });
+
+    $("login-btn").addEventListener("click", startLogin);
+    $("expand").addEventListener("click", toggleMode);
+    for (const button of document.querySelectorAll("[data-expand]")) button.addEventListener("click", toggleMode);
 
     window.addEventListener("message", ({ source, data }) => {
       if (source !== host || data?.jsonrpc !== "2.0") return;
@@ -198,9 +545,10 @@
     if (host === window) {
       setNote("请从支持 MCP Apps 的客户端打开。", true);
       $("submit").disabled = true;
+      $("insight-btn").disabled = true;
     } else {
       request("ui/initialize", {
-        appInfo: { name: "Gecho 工作台", version: "0.2.0" },
+        appInfo: { name: "Gecho 工作台", version: "0.3.0" },
         appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
         protocolVersion: "2026-01-26",
       }).then(result => {
@@ -209,7 +557,7 @@
         new ResizeObserver(() => {
           send({ method: "ui/notifications/size-changed", params: { height: document.body.scrollHeight } });
         }).observe(document.body);
-        // 不论由哪个工具打开页面，都主动刷新一次连接状态。
+        // 不论由哪个工具打开页面，都主动刷新一次连接与登录状态。
         callTool("open_gecho", {}).catch(() => {});
       }).catch(() => setNote("无法与宿主建立连接。", true));
     }

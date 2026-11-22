@@ -39,10 +39,23 @@ adapter   plugins/gecho、plugins/dsh-gecho、     每个宿主一层薄壳：�
 |---|---|
 | `open_gecho` | 打开工作台，返回 Bridge 与浏览器扩展的连接状态。Codex 全局侧栏入口挂在它上面 |
 | `gecho_tiktok_search` | 用用户本机浏览器搜索 TikTok，参数 `query`、`resultLimit`（1–50，默认 20）。模型和界面都可调用 |
+| `gecho_tiktok_insight` | 对关键词做商机洞察（异步）：立即返回 `jobId`，耗时数分钟 |
+| `gecho_auth_status` | 查询 Gecho 账号是否已在扩展中登录 |
+| `gecho_login` | 返回官网登录地址，引导用户登录 |
+| `gecho_insight_status` | 按 `jobId` 查询洞察进度；完成后返回「需求簇」摘要（产品名、需求、热词、代表视频、各平台价格） |
 
+洞察走 Bridge 现有的 `/async-action` 与 `/async-status`，模型和界面都用「启动 → 轮询」两步：界面点「洞察」后每 5 秒查询一次，模型按工具结果里的提示每 20–30 秒查询一次。结果只保留需求簇层面的摘要，完整数据（含评论摘要、证据视频）仍落盘在 `savePath`。
+
+**登录**：Gecho 账号在官网登录（Google / 微信），官网会把令牌同步给浏览器扩展；Bridge 和本服务从不接触令牌。
+- `gecho_auth_status`：向扩展询问是否已登录（扩展的 `get_auth_state` 动作，只回报是否登录和头像，不含令牌）。状态为 `logged_in` / `logged_out` / `unsupported`（扩展版本较旧）/ `offline` / `unknown`。
+- `gecho_login`：返回官网登录地址（默认 `https://gecho.ai`，可用 `GECHO_WEB_URL` 覆盖）。界面用 `ui/open-link` 打开，并每 3 秒查询一次，登录完成后自动刷新；没有界面的宿主由模型把地址告诉用户。
+- 搜索和洞察在已确认「未登录」时直接拦下（不拉起浏览器）；状态未知（旧扩展）则照常发起，失败后再提示登录。
+- 登录是一道接缝：工具契约不变，以后要换成「授权握手」，只需替换 `bridge-client.js` 里的 `getAuthState` 与 `gecho_login` 的实现。
+
+**界面**：同一个页面有两种形态，按宿主的 `displayMode` 切换。`inline` 是对话里的小窗（搜索框、状态、前 3 条结果、前 2 个需求簇，右上角「展开」）；`fullscreen` 是大页（双列卡片）。样式取自 gecho-web 的设计变量，浅色/深色跟随宿主。
 界面里的搜索按钮调用的就是 `gecho_tiktok_search`；模型调用它时，结果同样渲染在对话里的工作台中。界面只展示标题、作者、点赞、评论、播放和视频链接，其余字段在服务端丢弃，视频链接仅接受 http(s)。
 
-尚未接入：Gecho 登录与后端 API、其他平台、异步任务（`tiktok_insight`）。
+尚未接入：由本服务直接发起的 Gecho 登录与后端 API、其他平台（Amazon、YouTube Shorts 等）。
 
 ## 启动
 

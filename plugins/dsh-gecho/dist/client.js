@@ -48,6 +48,8 @@ function GechoPanel(){
       }else if(msg.method==="tools/call"){
         try{ reply({id:msg.id,result:await callHost(msg.params)}); }
         catch(e){ reply({id:msg.id,error:{code:-32000,message:String(e.message||e)}}); }
+      }else if(msg.method==="ui/request-display-mode"){
+        reply({id:msg.id,result:{mode:"fullscreen"}}); // the panel is always the large view
       }else if(msg.method==="ui/open-link"){
         const url=String(msg.params&&msg.params.url||"");
         if(/^https?:\/\//i.test(url)) window.open(url,"_blank","noopener,noreferrer");

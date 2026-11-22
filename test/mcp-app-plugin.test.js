@@ -45,7 +45,8 @@ test("bundled server runs from a copy without node_modules", async () => {
       cwd: dir,
     }));
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((tool) => tool.name), ["open_gecho", "gecho_tiktok_search"]);
+    assert.deepEqual(tools.map((tool) => tool.name),
+      ["open_gecho", "gecho_tiktok_search", "gecho_tiktok_insight", "gecho_insight_status", "gecho_auth_status", "gecho_login"]);
     const { contents } = await client.readResource({ uri: "ui://gecho/workbench.html" });
     assert.match(contents[0].text, /gecho_tiktok_search/);
   } finally {
