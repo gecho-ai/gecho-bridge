@@ -1,0 +1,49 @@
+{
+  "name": "dsh-gecho",
+  "version": "0.2.0",
+  "description": "Gecho for DeepSeek Harness: search TikTok through your own browser. Adds a sidebar panel and mounts the bundled Gecho MCP server over stdio via @deepseek-ai/dsh-mcp-client (model tools mcp__gecho__*). Requires the local Gecho Bridge and Chrome extension.",
+  "homepage": "https://github.com/gecho-ai/gecho-bridge",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gecho-ai/gecho-bridge.git",
+    "directory": "plugins/dsh-gecho"
+  },
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./dist/client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": [
+    "lib/",
+    "dist/",
+    "server/",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "mcp",
+    "gecho",
+    "tiktok"
+  ]
+}

@@ -1,0 +1,127 @@
+/**
+ * dsh-gecho host half.
+ *
+ * 1. Provides the `gecho` service so the bundle's cordis.patch.yml can point one
+ *    `@deepseek-ai/dsh-mcp-client` row at the bundled Gecho MCP server over stdio
+ *    (the model-facing tools: mcp__gecho__*).
+ * 2. Serves the sidebar panel's backend under `/gecho`: the unchanged Gecho
+ *    workbench page (`GET /gecho/view`) and a tool-call endpoint
+ *    (`POST /gecho/tools/call`) that runs the same code as the MCP tools, so the
+ *    panel and the model always behave identically.
+ *
+ * Named exports only (no default export): a stray default export makes the
+ * Loader collapse the namespace and drop `inject`/`apply`.
+ */
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** Stable Cordis plugin name. */
+export const name = 'dsh-gecho'
+
+/** Service provided by this plugin and injected by the mcp-client row. */
+export const GECHO_SERVICE = 'gecho'
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+/** Absolute path of the bundled single-file server (built by `npm run build:mcp-app-plugin`). */
+export const SERVER_PATH = join(here, '..', 'server', 'mcp-app.cjs')
+const VIEW_PATH = join(here, '..', 'server', 'workbench.html')
+
+const MAX_BODY_BYTES = 64 * 1024
+const ALLOWED_TOOLS = new Set(['open_gecho', 'gecho_tiktok_search'])
+
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  res.statusCode = status
+  res.setHeader('content-type', type)
+  res.setHeader('cache-control', 'no-store')
+  res.end(typeof body === 'string' ? body : JSON.stringify(body))
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > MAX_BODY_BYTES) {
+        reject(Object.assign(new Error('请求体过大'), { status: 413 }))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'))
+      } catch {
+        reject(Object.assign(new Error('请求不是有效的 JSON'), { status: 400 }))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+let core
+function loadCore() {
+  // Lazy: the bundle is only needed when the panel is actually used.
+  core ??= createRequire(import.meta.url)(SERVER_PATH)
+  return core
+}
+
+/** Same gate the other DSH plugins use: no `connection` service means reject. */
+function requestRejection(ctx, req) {
+  const connection = ctx.get?.('connection')
+  if (typeof connection?.requestRejection !== 'function') return 403
+  return connection.requestRejection({ headers: req.headers })
+}
+
+async function route(req, res) {
+  const path = new URL(req.url || '/', 'http://local').pathname.replace(/^\/gecho\/?/, '')
+  const method = req.method || 'GET'
+
+  if (method === 'GET' && path === 'view') {
+    return send(res, 200, readFileSync(VIEW_PATH, 'utf8'), 'text/html; charset=utf-8')
+  }
+  if (method === 'POST' && path === 'tools/call') {
+    const { name: toolName, arguments: args } = await readJson(req)
+    if (!ALLOWED_TOOLS.has(toolName)) return send(res, 400, { error: `未知工具：${toolName}` })
+    return send(res, 200, await loadCore().callTool(toolName, args ?? {}))
+  }
+  return send(res, 404, { error: 'Not found' })
+}
+
+/**
+ * @param {object} ctx - plugin context.
+ */
+export function apply(ctx) {
+  const log = ctx.logger ?? console
+  log.info?.(`dsh-gecho: Gecho MCP server at ${SERVER_PATH}`)
+
+  // Plain, unfrozen values on purpose: the mcp-client row validates the
+  // interpolated config with schemastery, which rejects frozen objects.
+  ctx.provide(GECHO_SERVICE, {
+    path: SERVER_PATH,
+    get args() {
+      return [SERVER_PATH, '--stdio']
+    },
+  })
+
+  ctx.inject(['webServer', 'connection'], (c) => {
+    c.effect(() => c.webServer.register({
+      kind: 'prefix',
+      path: '/gecho',
+      handler: async (req, res) => {
+        try {
+          const rejection = requestRejection(c, req)
+          if (rejection) return send(res, rejection, { error: '未授权' })
+          await route(req, res)
+        } catch (err) {
+          if (res.headersSent) return res.end()
+          send(res, err.status || 500, { error: err.message })
+        }
+      },
+    }), 'dsh-gecho: /gecho routes')
+  })
+}

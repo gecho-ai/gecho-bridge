@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gecho 工作台</title>
+  <style>
+    :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+    body { margin: 0; background: Canvas; color: CanvasText; }
+    main { box-sizing: border-box; max-width: 760px; margin: auto; padding: 16px 20px 24px; }
+    body[data-mode="fullscreen"] main { padding-block: clamp(32px, 8vw, 72px); }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .app-name { margin: 0; font-weight: 700; font-size: 1.1rem; }
+    body[data-mode="fullscreen"] .app-name { font-size: 1.5rem; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; opacity: .85; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #999; }
+    .dot[data-state="ok"] { background: #19a86b; }
+    .dot[data-state="warn"] { background: #d99a00; }
+    .dot[data-state="bad"] { background: #d64545; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 6px; }
+    input, select, button { font: inherit; padding: 7px 10px; border-radius: 8px;
+      border: 1px solid color-mix(in srgb, CanvasText 28%, transparent); background: Canvas; color: CanvasText; }
+    input[type="search"] { flex: 1 1 200px; min-width: 0; }
+    button { cursor: pointer; }
+    button.primary { background: CanvasText; color: Canvas; border-color: CanvasText; }
+    button:disabled { opacity: .5; cursor: progress; }
+    .note { min-height: 1.4em; margin: 6px 0; font-size: .85rem; opacity: .8; }
+    .note.error { color: #d64545; opacity: 1; }
+    ol { list-style: none; margin: 0; padding: 0; }
+    li { padding: 10px 0; border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent); }
+    .title { margin: 0 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; opacity: .75; align-items: center; }
+    .meta button { padding: 2px 8px; font-size: .8rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="app-name" id="app-name">Gecho 工作台</p>
+      <span class="pill"><i class="dot" id="dot"></i><span id="bridge">检测连接中…</span></span>
+    </header>
+    <form id="form">
+      <input type="search" id="query" placeholder="输入 TikTok 搜索关键词" maxlength="100" autocomplete="off" required>
+      <select id="limit" aria-label="返回条数">
+        <option value="10">10 条</option>
+        <option value="20" selected>20 条</option>
+        <option value="50">50 条</option>
+      </select>
+      <button class="primary" id="submit" type="submit">搜索</button>
+    </form>
+    <p class="note" id="note" role="status"></p>
+    <ol id="results"></ol>
+  </main>
+  <script>
+    const host = window.parent;
+    const $ = id => document.getElementById(id);
+    const fmt = new Intl.NumberFormat("zh-CN", { notation: "compact" });
+    const pending = new Map();
+    let nextId = 1;
+    let busy = false;
+
+    function send(message) { host.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
+
+    function request(method, params) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        send({ id, method, params });
+      });
+    }
+
+    function setNote(text, isError = false) {
+      $("note").textContent = text;
+      $("note").classList.toggle("error", isError);
+    }
+
+    function setBusy(value) {
+      busy = value;
+      $("submit").disabled = value;
+      $("submit").textContent = value ? "采集中…" : "搜索";
+    }
+
+    function updateView(context) {
+      const mode = context?.displayMode;
+      if (mode !== "inline" && mode !== "fullscreen") return;
+      document.body.dataset.mode = mode;
+      $("app-name").textContent = mode === "fullscreen" ? "Gecho 工作台（全屏）" : "Gecho 工作台";
+    }
+
+    function renderBridge(bridge) {
+      let state = "bad", text = "Bridge 未运行";
+      if (bridge?.online && bridge.extensionConnected) {
+        state = "ok"; text = `浏览器扩展已连接${bridge.browser ? `（${bridge.browser}）` : ""}`;
+      } else if (bridge?.online) {
+        state = "warn"; text = "Bridge 已运行，扩展未连接";
+      }
+      $("dot").dataset.state = state;
+      $("bridge").textContent = text;
+    }
+
+    function textOf(result) {
+      return (result?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n");
+    }
+
+    function stat(label, value) {
+      const span = document.createElement("span");
+      span.textContent = `${label} ${fmt.format(value)}`;
+      return span;
+    }
+
+    function renderItems(items) {
+      const list = $("results");
+      list.replaceChildren();
+      for (const item of items) {
+        const li = document.createElement("li");
+        const title = document.createElement("p");
+        title.className = "title";
+        title.textContent = item.title || "（无标题）";
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        const author = document.createElement("span");
+        author.textContent = `@${item.author || "?"}`;
+        meta.append(author, stat("赞", item.likeCount), stat("评论", item.commentCount),
+          stat("播放", item.playCount));
+        if (item.videoUrl) {
+          const open = document.createElement("button");
+          open.type = "button";
+          open.textContent = "打开视频";
+          open.onclick = () => request("ui/open-link", { url: item.videoUrl }).catch(() => {});
+          meta.append(open);
+        }
+        li.append(title, meta);
+        list.append(li);
+      }
+    }
+
+    function render(result) {
+      const data = result?.structuredContent;
+      if (result?.isError) {
+        setNote(textOf(result) || "操作失败。", true);
+        return;
+      }
+      if (data?.kind === "status") {
+        renderBridge(data.bridge);
+      } else if (data?.kind === "search" && Array.isArray(data.items)) {
+        $("query").value = data.query || $("query").value;
+        renderItems(data.items);
+        const partial = data.meta?.status === "partial"
+          ? `，部分结果${data.meta.reason ? `（${data.meta.reason}）` : ""}` : "";
+        setNote(data.items.length
+          ? `「${data.query}」共 ${data.items.length} 条${partial}。`
+          : `「${data.query}」没有找到结果。`);
+      }
+    }
+
+    async function callTool(name, args) {
+      const result = await request("tools/call", { name, arguments: args });
+      render(result);
+      return result;
+    }
+
+    $("form").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (busy) return;
+      const query = $("query").value.trim();
+      if (!query) return;
+      setBusy(true);
+      setNote("正在通过你的浏览器采集，可能需要一两分钟…");
+      try {
+        await callTool("gecho_tiktok_search", { query, resultLimit: Number($("limit").value) });
+      } catch (error) {
+        setNote(`调用失败：${error?.message || "未知错误"}`, true);
+      } finally {
+        setBusy(false);
+        callTool("open_gecho", {}).catch(() => {});
+      }
+    });
+
+    window.addEventListener("message", ({ source, data }) => {
+      if (source !== host || data?.jsonrpc !== "2.0") return;
+      if (data.method === undefined && pending.has(data.id)) {
+        const { resolve, reject } = pending.get(data.id);
+        pending.delete(data.id);
+        if (data.error) reject(new Error(data.error.message || "请求失败"));
+        else resolve(data.result);
+      } else if (data.method === "ui/notifications/tool-result") {
+        render(data.params);
+      } else if (data.method === "ui/notifications/tool-input") {
+        const query = data.params?.arguments?.query;
+        if (typeof query === "string") $("query").value = query;
+      } else if (data.method === "ui/notifications/host-context-changed") {
+        updateView(data.params);
+      } else if (data.method === "ui/resource-teardown") {
+        send({ id: data.id, result: {} });
+      }
+    });
+
+    if (host === window) {
+      setNote("请从支持 MCP Apps 的客户端打开。", true);
+      $("submit").disabled = true;
+    } else {
+      request("ui/initialize", {
+        appInfo: { name: "Gecho 工作台", version: "0.2.0" },
+        appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+        protocolVersion: "2026-01-26",
+      }).then(result => {
+        updateView(result?.hostContext);
+        send({ method: "ui/notifications/initialized" });
+        new ResizeObserver(() => {
+          send({ method: "ui/notifications/size-changed", params: { height: document.body.scrollHeight } });
+        }).observe(document.body);
+        // 不论由哪个工具打开页面，都主动刷新一次连接状态。
+        callTool("open_gecho", {}).catch(() => {});
+      }).catch(() => setNote("无法与宿主建立连接。", true));
+    }
+  </script>
+</body>
+</html>

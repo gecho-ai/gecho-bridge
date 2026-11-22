@@ -1,0 +1,140 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test } = require("node:test");
+const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
+
+const root = path.resolve(__dirname, "..");
+const read = (...parts) => fs.readFileSync(path.join(root, ...parts), "utf8");
+const readJson = (...parts) => JSON.parse(read(...parts));
+const pluginDir = path.join(root, "plugins", "gecho");
+
+test("marketplace points at an existing Codex plugin", () => {
+  const marketplace = readJson(".agents", "plugins", "marketplace.json");
+  const entry = marketplace.plugins.find((plugin) => plugin.name === "gecho");
+  assert.ok(entry, "gecho should be listed");
+  assert.equal(entry.source.source, "local");
+  const manifestPath = path.join(root, entry.source.path, ".codex-plugin", "plugin.json");
+  assert.equal(JSON.parse(fs.readFileSync(manifestPath, "utf8")).name, "gecho");
+});
+
+test("plugin MCP config launches the bundled server in stdio mode", () => {
+  const manifest = readJson("plugins", "gecho", ".codex-plugin", "plugin.json");
+  assert.equal(manifest.mcpServers, "./.mcp.json");
+  const server = readJson("plugins", "gecho", ".mcp.json").mcpServers.gecho;
+  assert.equal(server.command, "node");
+  assert.deepEqual(server.args, ["./server/mcp-app.cjs", "--stdio"]);
+  assert.ok(fs.existsSync(path.join(pluginDir, server.args[0])));
+});
+
+test("committed plugin bundle is up to date with the workbench page", () => {
+  assert.equal(read("plugins", "gecho", "server", "workbench.html"), read("mcp-app", "workbench.html"),
+    "run `npm run build:mcp-app-plugin`");
+});
+
+test("bundled server runs from a copy without node_modules", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gecho-plugin-"));
+  const client = new Client({ name: "test", version: "0.0.0" });
+  try {
+    fs.cpSync(pluginDir, path.join(dir, "gecho"), { recursive: true });
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(dir, "gecho", "server", "mcp-app.cjs"), "--stdio"],
+      cwd: dir,
+    }));
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map((tool) => tool.name), ["open_gecho", "gecho_tiktok_search"]);
+    const { contents } = await client.readResource({ uri: "ui://gecho/workbench.html" });
+    assert.match(contents[0].text, /gecho_tiktok_search/);
+  } finally {
+    await client.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("DeepSeek Harness bundle spawns its bundled server over stdio", async () => {
+  const pkg = readJson("plugins", "dsh-gecho", "package.json");
+  assert.equal(pkg.dsh.bundle.patch, "./cordis.patch.yml");
+  const patch = read("plugins", "dsh-gecho", "cordis.patch.yml");
+  assert.match(patch, /name: '@deepseek-ai\/dsh-mcp-client'/);
+  assert.match(patch, /serverName: gecho/);
+  assert.match(patch, /transport: stdio/);
+  assert.match(patch, /args: !!js ctx\.gecho\.args/);
+
+  const { SERVER_PATH, GECHO_SERVICE } = await import(path.join(root, "plugins", "dsh-gecho", "lib", "index.js"));
+  assert.equal(GECHO_SERVICE, "gecho");
+  assert.equal(SERVER_PATH, path.join(root, "plugins", "dsh-gecho", "server", "mcp-app.cjs"));
+  assert.ok(fs.existsSync(SERVER_PATH));
+  assert.equal(read("plugins", "dsh-gecho", "server", "workbench.html"), read("mcp-app", "workbench.html"));
+});
+
+test("DeepSeek Harness panel backend serves the view and runs tools behind the connection gate", async () => {
+  process.env.GECHO_BRIDGE_URL = "http://127.0.0.1:9"; // nothing listens: Bridge reported offline
+  const { apply } = await import(path.join(root, "plugins", "dsh-gecho", "lib", "index.js"));
+  const { Readable } = require("node:stream");
+
+  function setup(connection) {
+    let handler;
+    const registry = {
+      logger: {},
+      provide() {},
+      get: (name) => (name === "connection" ? connection : undefined),
+      inject: (_deps, fn) => fn({
+        get: registry.get,
+        effect: (fn2) => fn2(),
+        webServer: { register: (options) => { handler = options.handler; return () => {}; } },
+      }),
+    };
+    apply(registry);
+    return async (method, url, body) => {
+      const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, url, headers: {} });
+      const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(data) { this.body = data; this.headersSent = true; } };
+      await handler(req, res);
+      return res;
+    };
+  }
+
+  const allowed = setup({ requestRejection: () => 0 });
+  const view = await allowed("GET", "/gecho/view");
+  assert.equal(view.statusCode, 200);
+  assert.match(view.headers["content-type"], /text\/html/);
+  assert.match(view.body, /gecho_tiktok_search/);
+
+  const call = await allowed("POST", "/gecho/tools/call", { name: "open_gecho", arguments: {} });
+  assert.equal(call.statusCode, 200);
+  assert.equal(JSON.parse(call.body).structuredContent.bridge.online, false);
+
+  const unknown = await allowed("POST", "/gecho/tools/call", { name: "rm_rf", arguments: {} });
+  assert.equal(unknown.statusCode, 400);
+
+  const denied = await setup({ requestRejection: () => 401 })("GET", "/gecho/view");
+  assert.equal(denied.statusCode, 401);
+  const noGate = await setup(undefined)("GET", "/gecho/view");
+  assert.equal(noGate.statusCode, 403);
+  delete process.env.GECHO_BRIDGE_URL;
+});
+
+test("DeepSeek Harness client half is a loadable module that registers the sidebar panel", () => {
+  const pkg = readJson("plugins", "dsh-gecho", "package.json");
+  assert.equal(pkg.exports["./client"], "./dist/client.js");
+  assert.equal(pkg.dsh.client.platform, "web");
+
+  const registered = [];
+  const React = { createElement: (...args) => args, useRef: () => ({}), useState: (v) => [v, () => {}], useEffect: () => {} };
+  let loaded;
+  const sandbox = { window: { __ModuleLoader__: { load: (entry) => { loaded = entry; } } } };
+  new Function("window", read("plugins", "dsh-gecho", "dist", "client.js"))(sandbox.window);
+  assert.equal(loaded.id, "dsh-gecho");
+  const mod = loaded.factory(() => React);
+  assert.deepEqual(mod.inject, ["slots"]);
+
+  const ctx = {
+    slots: { inject: (_slot, fn) => fn(), register: (entry) => { registered.push(entry); return () => {}; } },
+    effect: (fn) => fn(),
+  };
+  mod.apply(ctx);
+  assert.deepEqual(registered.map((entry) => entry.name), ["main", "sidebar.panellist"]);
+  assert.equal(registered[1].label(), "Gecho");
+});
