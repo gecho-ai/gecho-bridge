@@ -1441,8 +1441,24 @@ function hydrateJobWithDataFromFile(job) {
   }
 }
 
+async function traceExtensionConnection(action, requestId) {
+  const start = Date.now();
+  traceBridgeEvent("connection_check", { requestId });
+  try {
+    const connection = await ensureExtensionConnection(action);
+    traceBridgeEvent(connection.connected ? "connection_ready" : "connection_unavailable", {
+      requestId, elapsedMs: Date.now() - start
+    });
+    return connection;
+  } catch (error) {
+    traceBridgeEvent("connection_failed", { requestId, elapsedMs: Date.now() - start });
+    throw error;
+  }
+}
+
 async function runAsyncAttempt({ jobId, action, params, payload, attempt }) {
-  const connection = await ensureExtensionConnection(action);
+  const requestId = `${jobId}:a${attempt}`;
+  const connection = await traceExtensionConnection(action, requestId);
   if (!connection.connected) {
     updateJob(jobId, {
       status: "error",
@@ -1453,7 +1469,6 @@ async function runAsyncAttempt({ jobId, action, params, payload, attempt }) {
   }
   const bridgeBrowserSessionId = retainBridgeOwnedBrowser(connection.launch?.bridgeBrowserSessionId, connection.browser);
 
-  const requestId = `${jobId}:a${attempt}`;
   lastDispatchedRequestId = requestId;
   traceBridgeEvent("action_dispatched", { action, requestId, async: true });
   requestIndex.set(requestId, { jobId, attempt, updatedAt: Date.now() });
@@ -1468,6 +1483,7 @@ async function runAsyncAttempt({ jobId, action, params, payload, attempt }) {
 
   const timeoutId = setTimeout(() => {
     pendingRequests.delete(requestId);
+    traceBridgeEvent("action_timeout", { requestId, async: true });
     // Keep requestIndex for a while so a late extension result can still be
     // associated with its async job after the attempt timeout fires.
     schedulePersistRequestIndex();
@@ -1748,14 +1764,34 @@ wss.on("connection", (ws, request) => {
         }
       }
       if (parsed.method === "action_result" && parsed.requestId) {
-        traceBridgeEvent("extension_result", { requestId: parsed.requestId });
         console.log(`📩 Received result from extension (ID: ${parsed.requestId})`);
         const actionResult = createActionResultEnvelope(parsed);
         const pending = pendingRequests.get(parsed.requestId);
+        const resultCount = Array.isArray(actionResult.data) ? actionResult.data.length : undefined;
+        traceBridgeEvent("extension_result", {
+          requestId: parsed.requestId,
+          matched: Boolean(pending),
+          elapsedMs: pending?.startedAt ? Date.now() - pending.startedAt : undefined,
+          count: resultCount,
+          outcome: actionResult.meta?.status === "partial" ? "partial" :
+            isHardActionResultFailure(actionResult) ? "failed" : resultCount === 0 ? "empty" : "received"
+        });
+        // Legacy extensions treat every inbound frame as a new command.
+        const acknowledge = (status) => {
+          traceBridgeEvent("result_routing", { requestId: parsed.requestId, status });
+          if (parsed.diagnosticAck !== true || ws.readyState !== 1) return;
+          try {
+            ws.send(JSON.stringify({ method: "diagnostic_ack", requestId: parsed.requestId, status }));
+          } catch {
+            traceBridgeEvent("ack_failed", { requestId: parsed.requestId });
+          }
+        };
         if (pending) {
           resolveActionResultByRequestId(parsed.requestId, actionResult, "with explicit requestId");
+          acknowledge("received");
         } else {
           const recovered = resolveActionResultByRequestId(parsed.requestId, actionResult, "missed pending");
+          acknowledge(recovered ? "recovered" : "unmatched");
           if (recovered) return;
           const keys = Array.from(pendingRequests.keys());
           console.warn(`WARN action_result requestId not found in pendingRequests: ${parsed.requestId}`);
@@ -2299,13 +2335,13 @@ const server = http.createServer(async (req, res) => {
           return res.end(JSON.stringify({ error: "Missing action" }));
         }
 
-        const connection = await ensureExtensionConnection(action);
+        const jobId = `job-${Date.now()}-${requestIdCounter++}`;
+        const connection = await traceExtensionConnection(action, jobId + ":a1");
         if (!connection.connected) {
           res.statusCode = 503;
           return res.end(JSON.stringify({ error: extensionConnectionError(connection) }));
         }
 
-        const jobId = `job-${Date.now()}-${requestIdCounter++}`;
         console.log(`🚀 Dispatching ASYNC action: [${action}], jobId: ${jobId}`);
         const { action: _a, ...params } = payload;
 
@@ -2369,7 +2405,8 @@ const server = http.createServer(async (req, res) => {
           return res.end(JSON.stringify({ error: "Missing action" }));
         }
 
-        const connection = await ensureExtensionConnection(action);
+        const requestId = `svc-${Date.now()}-${requestIdCounter++}`;
+        const connection = await traceExtensionConnection(action, requestId);
         if (!connection.connected) {
           res.statusCode = 503;
           return res.end(JSON.stringify({ error: extensionConnectionError(connection) }));
@@ -2377,7 +2414,6 @@ const server = http.createServer(async (req, res) => {
         bridgeBrowserSessionId = retainBridgeOwnedBrowser(connection.launch?.bridgeBrowserSessionId, connection.browser);
 
         console.log(`🚀 Dispatching action: [${action}]`);
-        const requestId = `svc-${Date.now()}-${requestIdCounter++}`;
         lastDispatchedRequestId = requestId;
         traceBridgeEvent("action_dispatched", { action, requestId, async: false });
         // 通用透传逻辑：将 payload 中的所有参数（除去 action）作为 params 传给插件
@@ -2385,6 +2421,7 @@ const server = http.createServer(async (req, res) => {
         const result = await new Promise((resolve) => {
           const timeoutId = setTimeout(() => {
             pendingRequests.delete(requestId);
+            traceBridgeEvent("action_timeout", { requestId, async: false });
             resolve({ error: `Scraping timeout (600s) for action: ${action}` });
             releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "sync_action_timed_out");
           }, 600000);
