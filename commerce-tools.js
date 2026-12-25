@@ -14,17 +14,18 @@ const PLATFORMS = {
     label: "美客多",
     home: "https://www.mercadolibre.com.mx/",
     countries: ["MX", "BR", "AR", "CO", "CL", "PE", "UY"]
-  }
+  },
+  etsy: { label: "Etsy", home: "https://www.etsy.com/" }
 };
 // 1688 是整数形式的键，Object.keys 会把它排到最前；这里固定展示顺序。
-const PLATFORM_NAMES = ["taobao", "1688", "ozon", "shopee", "mercadolibre"];
+const PLATFORM_NAMES = ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy"];
 const COUNTRIES = [...new Set(PLATFORM_NAMES.flatMap((name) => PLATFORMS[name].countries || []))];
 
 const DEFAULT_TARGET_COUNT = 20;
 const MAX_TARGET_COUNT = 200;
 const MAX_QUERY_LENGTH = 200;
 
-const COMMON_NOTE = "支持 taobao（含天猫）、1688、ozon、shopee、mercadolibre（美客多）；Amazon 和 TikTok Shop 请用各自的专用工具。只返回用户浏览器当前可见的内容，遇到登录或安全验证需用户手动处理后再试，不要自动重试。";
+const COMMON_NOTE = "支持 taobao（含天猫）、1688、ozon、shopee、mercadolibre（美客多）、etsy；Amazon 和 TikTok Shop 请用各自的专用工具。只返回用户浏览器当前可见的内容，遇到登录或安全验证需用户手动处理后再试，不要自动重试。";
 
 const platformProperty = {
   type: "string",
@@ -50,7 +51,7 @@ const TOOL_KINDS = {
 const COMMERCE_TOOLS = [
   {
     name: "ecommerce_search",
-    description: `在指定电商平台搜索商品，返回标题、价格、销量、店铺和商品链接。${COMMON_NOTE}`,
+    description: `在指定电商平台搜索商品，返回标题、价格、销量、店铺和商品链接。etsy 只返回搜索首页（约 60 条），并标明是否广告。${COMMON_NOTE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -62,7 +63,7 @@ const COMMERCE_TOOLS = [
         country: {
           type: "string",
           enum: COUNTRIES,
-          description: `站点国家，仅海外平台可用。shopee: ${PLATFORMS.shopee.countries.join("、")}，默认 SG；mercadolibre: ${PLATFORMS.mercadolibre.countries.join("、")}，默认 MX；ozon 只有 RU。`
+          description: `站点国家，仅 shopee、mercadolibre、ozon 可用。shopee: ${PLATFORMS.shopee.countries.join("、")}，默认 SG；mercadolibre: ${PLATFORMS.mercadolibre.countries.join("、")}，默认 MX；ozon 只有 RU。`
         },
         targetCount: targetCountProperty("期望返回的商品数量，默认 20，最多 200"),
         save_dir: saveDirProperty
@@ -73,7 +74,7 @@ const COMMERCE_TOOLS = [
   },
   {
     name: "ecommerce_product",
-    description: `获取指定电商平台的单个商品详情（价格、图片、规格、评分等，1688 另有起订量、阶梯价和供应商信息）。${COMMON_NOTE}`,
+    description: `获取指定电商平台的单个商品详情（价格、图片、规格、评分等，1688 另有起订量、阶梯价和供应商信息，etsy 另有近期购买热度和店铺销量）。${COMMON_NOTE}`,
     inputSchema: {
       type: "object",
       properties: { platform: platformProperty, product_url: productUrlProperty, save_dir: saveDirProperty },

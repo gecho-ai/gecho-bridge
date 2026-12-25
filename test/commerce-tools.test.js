@@ -11,7 +11,7 @@ test("commerce platforms are a parameter of three tools", () => {
   assert.deepEqual(COMMERCE_TOOLS.map((tool) => tool.name), ["ecommerce_search", "ecommerce_product", "ecommerce_reviews"]);
   for (const { name, inputSchema } of COMMERCE_TOOLS) {
     assert.ok(isCommerceTool(name));
-    assert.deepEqual(inputSchema.properties.platform.enum, ["taobao", "1688", "ozon", "shopee", "mercadolibre"]);
+    assert.deepEqual(inputSchema.properties.platform.enum, ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy"]);
     assert.ok(inputSchema.required.includes("platform"));
   }
   assert.equal(isCommerceTool("amazon_search"), false);
@@ -40,6 +40,16 @@ test("tool calls map to extension actions", () => {
     action: "ozon_reviews",
     params: { product_url: "https://www.ozon.ru/product/1/", targetCount: 20, save_dir: "/tmp/x" }
   });
+});
+
+test("Etsy uses the shared commerce tools", () => {
+  const product_url = "https://www.etsy.com/listing/4563489481";
+  assert.deepEqual(toCommerceRequest("ecommerce_search", { platform: "etsy", query: "personalized gift" }), {
+    action: "etsy_search", params: { query: "personalized gift", targetCount: 20 }
+  });
+  assert.equal(toCommerceRequest("ecommerce_reviews", { platform: "etsy", product_url }).action, "etsy_reviews");
+  assert.throws(() => toCommerceRequest("ecommerce_search", { platform: "etsy", query: "mug", country: "US" }), /country/);
+  assert.equal(getCommerceHomeUrl("etsy_product"), "https://www.etsy.com/");
 });
 
 test("invalid arguments are rejected before a browser is opened", () => {
