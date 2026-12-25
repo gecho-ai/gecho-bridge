@@ -11,7 +11,7 @@ const pinterest = (args) => toCommunityRequest({ platform: "pinterest", ...args 
 
 test("community platforms are a parameter of one tool", () => {
   assert.deepEqual(COMMUNITY_TOOLS.map((tool) => tool.name), ["community_collect"]);
-  assert.deepEqual(COMMUNITY_TOOLS[0].inputSchema.properties.platform.enum, ["reddit", "pinterest", "youtube"]);
+  assert.deepEqual(COMMUNITY_TOOLS[0].inputSchema.properties.platform.enum, ["reddit", "pinterest", "youtube", "trustpilot"]);
   assert.ok(isCommunityTool("community_collect"));
   assert.equal(isCommunityTool("reddit_search"), false);
 });
@@ -51,6 +51,19 @@ test("YouTube arguments select the extension action", () => {
   assert.throws(() => youtube({ url: VIDEO_URL, targetCount: 501 }), /targetCount/);
 });
 
+test("Trustpilot arguments select the extension action", () => {
+  const trustpilot = (args) => toCommunityRequest({ platform: "trustpilot", ...args });
+  const url = "https://www.trustpilot.com/review/blendjet.com";
+  assert.deepEqual(trustpilot({ query: "blender" }), { action: "trustpilot_search", params: { query: "blender", targetCount: 25 } });
+  assert.deepEqual(trustpilot({ url }), { action: "trustpilot_company", params: { url, targetCount: 50 } });
+  assert.ok(trustpilot({ url: "https://uk.trustpilot.com/review/www.blender.org?page=2" }));
+  for (const bad of ["https://blendjet.com", "https://www.trustpilot.com/reviews/6b278def7e8e843da0411ab3", "https://trustpilot.com.evil.test/review/a.com"]) {
+    assert.throws(() => trustpilot({ url: bad }), /trustpilot/);
+  }
+  assert.throws(() => trustpilot({ url, targetCount: 201 }), /targetCount/);
+  assert.throws(() => trustpilot({ query: "a", targetCount: 101 }), /targetCount/);
+});
+
 test("invalid arguments are rejected before a browser is opened", () => {
   assert.throws(() => toCommunityRequest(undefined), /platform/);
   assert.throws(() => toCommunityRequest({ platform: "quora", query: "a" }), /platform/);
@@ -78,5 +91,6 @@ test("browser launch targets the requested community", () => {
   for (const action of ["reddit_search", "reddit_post_detail"]) assert.equal(getCommunityHomeUrl(action), "https://www.reddit.com/");
   for (const action of ["pinterest_search", "pinterest_pin"]) assert.equal(getCommunityHomeUrl(action), "https://www.pinterest.com/");
   for (const action of ["youtube_video_search", "youtube_video_detail"]) assert.equal(getCommunityHomeUrl(action), "https://www.youtube.com/");
+  for (const action of ["trustpilot_search", "trustpilot_company"]) assert.equal(getCommunityHomeUrl(action), "https://www.trustpilot.com/");
   for (const action of ["x_search", "toString", "", undefined]) assert.equal(getCommunityHomeUrl(action), "");
 });
