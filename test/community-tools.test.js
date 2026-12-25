@@ -5,11 +5,13 @@ const { COMMUNITY_TOOLS, isCommunityTool, toCommunityRequest, getCommunityHomeUr
 const POST_URL = "https://www.reddit.com/r/Cooking/comments/1abc23/which_blender/";
 const PIN_URL = "https://www.pinterest.com/pin/338825571980986861/";
 const reddit = (args) => toCommunityRequest({ platform: "reddit", ...args });
+const VIDEO_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+const youtube = (args) => toCommunityRequest({ platform: "youtube", ...args });
 const pinterest = (args) => toCommunityRequest({ platform: "pinterest", ...args });
 
 test("community platforms are a parameter of one tool", () => {
   assert.deepEqual(COMMUNITY_TOOLS.map((tool) => tool.name), ["community_collect"]);
-  assert.deepEqual(COMMUNITY_TOOLS[0].inputSchema.properties.platform.enum, ["reddit", "pinterest"]);
+  assert.deepEqual(COMMUNITY_TOOLS[0].inputSchema.properties.platform.enum, ["reddit", "pinterest", "youtube"]);
   assert.ok(isCommunityTool("community_collect"));
   assert.equal(isCommunityTool("reddit_search"), false);
 });
@@ -35,6 +37,18 @@ test("Pinterest arguments select the extension action", () => {
   });
   assert.deepEqual(pinterest({ url: PIN_URL }), { action: "pinterest_pin", params: { url: PIN_URL, targetCount: 1 } });
   assert.ok(pinterest({ url: "https://in.pinterest.com/pin/some-title--338825571980986861/" }));
+});
+
+test("YouTube arguments select the extension action", () => {
+  assert.deepEqual(youtube({ query: "blender review" }), { action: "youtube_video_search", params: { query: "blender review", targetCount: 25 } });
+  assert.deepEqual(youtube({ url: VIDEO_URL }), { action: "youtube_video_detail", params: { url: VIDEO_URL, targetCount: 50 } });
+  for (const url of ["https://youtu.be/dQw4w9WgXcQ?si=x", "https://m.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ&t=5s", "https://www.youtube.com/live/dQw4w9WgXcQ"]) assert.ok(youtube({ url }));
+  for (const url of ["https://www.youtube.com/shorts/dQw4w9WgXcQ", "https://www.youtube.com/watch?v=short", "https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ", "http://youtu.be/dQw4w9WgXcQ", PIN_URL]) {
+    assert.throws(() => youtube({ url }), /Shorts/);
+  }
+  assert.throws(() => youtube({ query: "a", sort: "top" }), /sort/);
+  assert.throws(() => youtube({ query: "a".repeat(201) }), /query/);
+  assert.throws(() => youtube({ url: VIDEO_URL, targetCount: 501 }), /targetCount/);
 });
 
 test("invalid arguments are rejected before a browser is opened", () => {
@@ -63,5 +77,6 @@ test("invalid arguments are rejected before a browser is opened", () => {
 test("browser launch targets the requested community", () => {
   for (const action of ["reddit_search", "reddit_post_detail"]) assert.equal(getCommunityHomeUrl(action), "https://www.reddit.com/");
   for (const action of ["pinterest_search", "pinterest_pin"]) assert.equal(getCommunityHomeUrl(action), "https://www.pinterest.com/");
+  for (const action of ["youtube_video_search", "youtube_video_detail"]) assert.equal(getCommunityHomeUrl(action), "https://www.youtube.com/");
   for (const action of ["x_search", "toString", "", undefined]) assert.equal(getCommunityHomeUrl(action), "");
 });

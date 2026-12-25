@@ -20,6 +20,14 @@ const PLATFORMS = {
     detail: { action: "pinterest_pin", fallback: 1, max: 1 },
     urlPattern: /^https:\/\/(?:[a-z]{2,3}\.)?pinterest\.com\/pin\/(?:[^/]+--)?\d{6,25}(?:[/?#]|$)/i,
     urlHint: "url 必须是 pinterest.com/pin/数字ID 链接，不支持 pin.it 短链。"
+  },
+  youtube: {
+    home: "https://www.youtube.com/",
+    maxQueryLength: 200,
+    search: { action: "youtube_video_search", fallback: 25, max: 200 },
+    detail: { action: "youtube_video_detail", fallback: 50, max: MAX_TARGET_COUNT },
+    urlPattern: /^https:\/\/(?:youtu\.be\/|(?:(?:www|m)\.)?youtube\.com\/(?:live\/|watch\?(?:[^#]*&)?v=))[\w-]{11}(?:[/?&#]|$)/,
+    urlHint: "url 必须是 YouTube 普通视频链接（/watch?v=、/live/ 或 youtu.be），不支持 Shorts。"
   }
 };
 const PLATFORM_NAMES = Object.keys(PLATFORMS);
@@ -31,17 +39,17 @@ const ACTION_HOMES = new Map(PLATFORM_NAMES.flatMap((name) => {
 const COMMUNITY_TOOLS = [
   {
     name: "community_collect",
-    description: "采集海外社区内容，用于了解真实需求。platform=reddit：传 query 搜索帖子（标题、社区、得分、评论数），传 url 获取单帖正文和评论。platform=pinterest：传 query 搜索 Pin（标题、店铺、价格、图片，已排除付费推广），传 url 获取单个 Pin 的详情（描述、价格、评分、点赞数、外链）。query 和 url 必须且只能传一个。只读取用户浏览器当前可见的内容，遇到登录或人机验证需用户手动处理后再试，不要自动重试。",
+    description: "采集海外社区内容，用于了解真实需求。platform=reddit：传 query 搜索帖子（标题、社区、得分、评论数），传 url 获取单帖正文和评论。platform=pinterest：传 query 搜索 Pin（标题、店铺、价格、图片，已排除付费推广），传 url 获取单个 Pin 的详情（描述、价格、评分、点赞数、外链）。platform=youtube：传 query 搜索普通视频（标题、频道、播放量、时长），传 url 获取视频信息和一级评论；Shorts 请用 youtube_shorts_search。query 和 url 必须且只能传一个。只读取用户浏览器当前可见的内容，遇到登录或人机验证需用户手动处理后再试，不要自动重试。",
     inputSchema: {
       type: "object",
       properties: {
         platform: { type: "string", enum: PLATFORM_NAMES, description: "社区平台" },
-        query: { type: "string", minLength: 1, maxLength: PLATFORMS.reddit.maxQueryLength, description: "搜索关键词，建议用英文 (例如: 'portable blender')；reddit 最多 300 字符，pinterest 最多 200" },
-        url: { type: "string", description: "帖子或 Pin 的完整链接，优先使用搜索结果返回的 url；不支持短链和分享链接" },
+        query: { type: "string", minLength: 1, maxLength: PLATFORMS.reddit.maxQueryLength, description: "搜索关键词，建议用英文 (例如: 'portable blender')；reddit 最多 300 字符，pinterest 和 youtube 最多 200" },
+        url: { type: "string", description: "帖子、Pin 或视频的完整链接，优先使用搜索结果返回的 url" },
         subreddit: { type: "string", description: "仅 reddit 搜索可用：只在指定社区内搜索 (例如: 'BuyItForLife')" },
         sort: { type: "string", enum: SORTS, description: "仅 reddit 搜索可用：排序方式，默认 relevance" },
         time_range: { type: "string", enum: TIME_RANGES, description: "仅 reddit 搜索可用：发帖时间范围，默认 all" },
-        targetCount: { type: "integer", minimum: 1, maximum: MAX_TARGET_COUNT, description: "搜索时为结果数（默认 25，最多 200）；reddit 单帖时为评论数（默认 50，最多 500）；pinterest 单个 Pin 不需要传" },
+        targetCount: { type: "integer", minimum: 1, maximum: MAX_TARGET_COUNT, description: "搜索时为结果数（默认 25，最多 200）；reddit 单帖和 youtube 单个视频时为评论数（默认 50，最多 500）；pinterest 单个 Pin 不需要传" },
         save_dir: { type: "string", description: "可选的保存目录绝对路径" }
       },
       required: ["platform"],
