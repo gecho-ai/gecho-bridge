@@ -24,6 +24,7 @@ const packageJson = require("./package.json");
 const { getDefaultDataDir } = require("./data-dir");
 const { isHardActionResultFailure, normalizeActionResult } = require("./action-result");
 const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest } = require("./commerce-tools");
+const { REDDIT_TOOLS, isRedditTool, toRedditRequest } = require("./reddit-tools");
 
 const SERVICE_BASE_URL = "http://127.0.0.1:18793";
 const HTTP_SERVICE_URL = `${SERVICE_BASE_URL}/search`;
@@ -48,7 +49,8 @@ const SUPPORTED_TOOL_NAMES = new Set([
   "amazon_search",
   "amazon_product",
   "amazon_reviews",
-  ...COMMERCE_TOOLS.map((tool) => tool.name)
+  ...COMMERCE_TOOLS.map((tool) => tool.name),
+  ...REDDIT_TOOLS.map((tool) => tool.name)
 ]);
 
 const CLIENT_VERSION = packageJson.version;
@@ -420,7 +422,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           required: ["product_url"]
         }
       },
-      ...COMMERCE_TOOLS
+      ...COMMERCE_TOOLS,
+      ...REDDIT_TOOLS
     ]
   };
 });
@@ -447,9 +450,10 @@ function applySocialSearchDefaults(toolName, args) {
   return next;
 }
 
-// 多数工具名就是扩展动作名，参数补齐默认后透传；电商工具按 platform 映射到具体动作。
+// 多数工具名就是扩展动作名，参数补齐默认后透传；电商和 Reddit 工具按参数映射到具体动作。
 function toServiceRequest(toolName, args) {
   if (isCommerceTool(toolName)) return toCommerceRequest(toolName, args);
+  if (isRedditTool(toolName)) return toRedditRequest(args);
   return { action: toolName, params: applySocialSearchDefaults(toolName, args) };
 }
 

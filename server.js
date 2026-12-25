@@ -22,6 +22,7 @@ const {
   normalizeActionResult
 } = require("./action-result");
 const { getCommerceHomeUrl } = require("./commerce-tools");
+const { getRedditHomeUrl } = require("./reddit-tools");
 const { ScheduledTaskStore, getPublicScheduledTask } = require("./scheduled-task-store");
 const { ScheduledTaskScheduler } = require("./scheduled-task-scheduler");
 
@@ -452,8 +453,8 @@ function getBrowserToLaunch() {
 
 function getBrowserTargetUrl(action) {
   const normalizedAction = String(action || "").trim().toLowerCase();
-  const commerceHomeUrl = getCommerceHomeUrl(normalizedAction);
-  if (commerceHomeUrl) return commerceHomeUrl;
+  const platformHomeUrl = getCommerceHomeUrl(normalizedAction) || getRedditHomeUrl(normalizedAction);
+  if (platformHomeUrl) return platformHomeUrl;
   if (normalizedAction.includes("tiktok") || normalizedAction === "search") {
     return "https://www.tiktok.com/";
   }

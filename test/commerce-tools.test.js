@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest, getCommerceHomeUrl } = require("../commerce-tools");
+const { REDDIT_TOOLS } = require("../reddit-tools");
 
 const mcpClientSource = fs.readFileSync(path.join(__dirname, "..", "mcp-client.js"), "utf8");
 
@@ -17,9 +18,9 @@ test("commerce platforms are a parameter of three tools", () => {
   assert.equal(isCommerceTool("toString"), false);
 });
 
-test("the Bridge stays within 17 public tools", () => {
+test("the Bridge stays within 18 public tools", () => {
   const listed = mcpClientSource.match(/^ {8}name: "/gm) || [];
-  assert.equal(listed.length + COMMERCE_TOOLS.length, 17);
+  assert.equal(listed.length + COMMERCE_TOOLS.length + REDDIT_TOOLS.length, 18);
 });
 
 test("tool calls map to extension actions", () => {
