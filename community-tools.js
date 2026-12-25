@@ -47,7 +47,7 @@ const ACTION_HOMES = new Map(PLATFORM_NAMES.flatMap((name) => {
 const COMMUNITY_TOOLS = [
   {
     name: "community_collect",
-    description: "采集海外社区内容，用于了解真实需求。platform=reddit：传 query 搜索帖子（标题、社区、得分、评论数），传 url 获取单帖正文和评论。platform=pinterest：传 query 搜索 Pin（标题、店铺、价格、图片，已排除付费推广），传 url 获取单个 Pin 的详情（描述、价格、评分、点赞数、外链）。platform=youtube：传 query 搜索普通视频（标题、频道、播放量、时长），传 url 获取视频信息和一级评论；Shorts 请用 youtube_shorts_search。platform=trustpilot：传 query 搜索品牌或店铺（评分、评价数），传 url 获取公司评分分布和近期买家评价，适合分析竞品差评。query 和 url 必须且只能传一个。只读取用户浏览器当前可见的内容，遇到登录或人机验证需用户手动处理后再试，不要自动重试。",
+    description: "采集海外社区内容，用于了解真实需求。platform=reddit：传 query 搜索帖子（标题、社区、得分、评论数），传 url 获取单帖正文和评论。platform=pinterest：传 query 搜索 Pin（标题、店铺、价格、图片，已排除付费推广），传 url 获取单个 Pin 的详情（描述、价格、评分、点赞数、外链）。platform=youtube：传 query 搜索普通视频（标题、频道、播放量、时长），传 url 获取视频信息和一级评论；Shorts 请用 youtube_shorts_search。platform=trustpilot：传 query 搜索品牌或店铺（评分、评价数），传 url 获取公司评分分布和近期买家评价，适合分析竞品差评。query 和 url 必须且只能传一个。只读取用户浏览器当前可见的内容，遇到登录或人机验证时会暂停，并在浏览器里提示用户手动处理（最多约 4 分钟），完成后自动继续；如果返回 LOGIN_REQUIRED 或 VERIFICATION_REQUIRED，请让用户在已打开的标签页完成后再重试。",
     inputSchema: {
       type: "object",
       properties: {

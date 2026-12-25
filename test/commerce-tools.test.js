@@ -11,7 +11,7 @@ test("commerce platforms are a parameter of three tools", () => {
   assert.deepEqual(COMMERCE_TOOLS.map((tool) => tool.name), ["ecommerce_search", "ecommerce_product", "ecommerce_reviews"]);
   for (const { name, inputSchema } of COMMERCE_TOOLS) {
     assert.ok(isCommerceTool(name));
-    assert.deepEqual(inputSchema.properties.platform.enum, ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy"]);
+    assert.deepEqual(inputSchema.properties.platform.enum, ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy", "walmart"]);
     assert.ok(inputSchema.required.includes("platform"));
   }
   assert.equal(isCommerceTool("amazon_search"), false);
@@ -50,6 +50,16 @@ test("Etsy uses the shared commerce tools", () => {
   assert.equal(toCommerceRequest("ecommerce_reviews", { platform: "etsy", product_url }).action, "etsy_reviews");
   assert.throws(() => toCommerceRequest("ecommerce_search", { platform: "etsy", query: "mug", country: "US" }), /country/);
   assert.equal(getCommerceHomeUrl("etsy_product"), "https://www.etsy.com/");
+});
+
+test("Walmart uses the shared commerce tools", () => {
+  const product_url = "https://www.walmart.com/ip/5113183757";
+  assert.deepEqual(toCommerceRequest("ecommerce_search", { platform: "walmart", query: "portable blender", targetCount: 60 }), {
+    action: "walmart_search", params: { query: "portable blender", targetCount: 60 }
+  });
+  assert.equal(toCommerceRequest("ecommerce_reviews", { platform: "walmart", product_url }).action, "walmart_reviews");
+  assert.throws(() => toCommerceRequest("ecommerce_search", { platform: "walmart", query: "mug", country: "US" }), /country/);
+  assert.equal(getCommerceHomeUrl("walmart_search"), "https://www.walmart.com/");
 });
 
 test("invalid arguments are rejected before a browser is opened", () => {

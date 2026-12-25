@@ -24,6 +24,7 @@ const packageJson = require("./package.json");
 const { getDefaultDataDir } = require("./data-dir");
 const { isHardActionResultFailure, normalizeActionResult } = require("./action-result");
 const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest } = require("./commerce-tools");
+const { userActionMessage } = require("./user-action");
 const { COMMUNITY_TOOLS, isCommunityTool, toCommunityRequest } = require("./community-tools");
 
 const SERVICE_BASE_URL = "http://127.0.0.1:18793";
@@ -626,15 +627,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       console.error(`[Warning] No progressToken provided for ${toolName}. Heartbeat will not be sent.`);
     }
 
-    const progressInterval = setInterval(() => {
+    const progressInterval = setInterval(async () => {
       if (progressToken) {
+        const message = userActionMessage((await getServiceInfo())?.userAction);
         progressValue = Math.min(progressValue + 5, 95);
         server.notification({
           method: "notifications/progress",
           params: {
             progressToken,
             progress: progressValue,
-            total: 100
+            total: 100,
+            ...(message ? { message } : {})
           }
         });
       }

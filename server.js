@@ -23,6 +23,7 @@ const {
 } = require("./action-result");
 const { getCommerceHomeUrl } = require("./commerce-tools");
 const { getCommunityHomeUrl } = require("./community-tools");
+const { toUserAction, findUserAction } = require("./user-action");
 const { ScheduledTaskStore, getPublicScheduledTask } = require("./scheduled-task-store");
 const { ScheduledTaskScheduler } = require("./scheduled-task-scheduler");
 
@@ -1753,6 +1754,7 @@ wss.on("connection", (ws, request) => {
         if (!pending) {
           console.warn(`WARN action_progress requestId not found: ${parsed.requestId}`);
         }
+        if (pending) pending.userAction = toUserAction(parsed, pending.action);
         let jobIdForProgress = pending?.jobId || "";
         if (!jobIdForProgress) {
           const parsedRef = resolveJobRefByRequestId(parsed.requestId);
@@ -2155,6 +2157,7 @@ const server = http.createServer(async (req, res) => {
       sourceMtimeMs: getServiceSourceMtimeMs(),
       dataDir: JOBS_DIR,
       extensionConnected: isExtensionConnected(),
+      userAction: findUserAction(pendingRequests.values()),
       lastConnectedBrowser: lastBrowserConnection?.browser || null,
       lastConnectedProfile: lastBrowserConnection?.profileId || null,
       extensionOnboarding: loadOnboardingState(),
