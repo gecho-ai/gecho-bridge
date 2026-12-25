@@ -1,0 +1,111 @@
+// 海外社区采集：平台是参数，搜索和单帖由 query / url 区分（控制工具总数）。
+
+const SORTS = ["relevance", "hot", "top", "new", "comments"];
+const TIME_RANGES = ["all", "year", "month", "week", "day", "hour"];
+const MAX_TARGET_COUNT = 500;
+
+const PLATFORMS = {
+  reddit: {
+    home: "https://www.reddit.com/",
+    maxQueryLength: 300,
+    search: { action: "reddit_search", fallback: 25, max: 200 },
+    detail: { action: "reddit_post_detail", fallback: 50, max: MAX_TARGET_COUNT },
+    urlPattern: /^https:\/\/(?:redd\.it\/\w+|(?:\w+\.)?reddit\.com\/(?:.+\/)?comments\/\w+)/i,
+    urlHint: "url 必须是带 /comments/ 的 Reddit 帖子链接，不支持 /s/ 分享链接。"
+  },
+  pinterest: {
+    home: "https://www.pinterest.com/",
+    maxQueryLength: 200,
+    search: { action: "pinterest_search", fallback: 25, max: 200 },
+    detail: { action: "pinterest_pin", fallback: 1, max: 1 },
+    urlPattern: /^https:\/\/(?:[a-z]{2,3}\.)?pinterest\.com\/pin\/(?:[^/]+--)?\d{6,25}(?:[/?#]|$)/i,
+    urlHint: "url 必须是 pinterest.com/pin/数字ID 链接，不支持 pin.it 短链。"
+  }
+};
+const PLATFORM_NAMES = Object.keys(PLATFORMS);
+const ACTION_HOMES = new Map(PLATFORM_NAMES.flatMap((name) => {
+  const { home, search, detail } = PLATFORMS[name];
+  return [[search.action, home], [detail.action, home]];
+}));
+
+const COMMUNITY_TOOLS = [
+  {
+    name: "community_collect",
+    description: "采集海外社区内容，用于了解真实需求。platform=reddit：传 query 搜索帖子（标题、社区、得分、评论数），传 url 获取单帖正文和评论。platform=pinterest：传 query 搜索 Pin（标题、店铺、价格、图片，已排除付费推广），传 url 获取单个 Pin 的详情（描述、价格、评分、点赞数、外链）。query 和 url 必须且只能传一个。只读取用户浏览器当前可见的内容，遇到登录或人机验证需用户手动处理后再试，不要自动重试。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        platform: { type: "string", enum: PLATFORM_NAMES, description: "社区平台" },
+        query: { type: "string", minLength: 1, maxLength: PLATFORMS.reddit.maxQueryLength, description: "搜索关键词，建议用英文 (例如: 'portable blender')；reddit 最多 300 字符，pinterest 最多 200" },
+        url: { type: "string", description: "帖子或 Pin 的完整链接，优先使用搜索结果返回的 url；不支持短链和分享链接" },
+        subreddit: { type: "string", description: "仅 reddit 搜索可用：只在指定社区内搜索 (例如: 'BuyItForLife')" },
+        sort: { type: "string", enum: SORTS, description: "仅 reddit 搜索可用：排序方式，默认 relevance" },
+        time_range: { type: "string", enum: TIME_RANGES, description: "仅 reddit 搜索可用：发帖时间范围，默认 all" },
+        targetCount: { type: "integer", minimum: 1, maximum: MAX_TARGET_COUNT, description: "搜索时为结果数（默认 25，最多 200）；reddit 单帖时为评论数（默认 50，最多 500）；pinterest 单个 Pin 不需要传" },
+        save_dir: { type: "string", description: "可选的保存目录绝对路径" }
+      },
+      required: ["platform"],
+      additionalProperties: false
+    }
+  }
+];
+
+const isCommunityTool = (toolName) => toolName === "community_collect";
+const readText = (value) => (typeof value === "string" ? value.trim() : "");
+
+function readChoice(value, name, choices) {
+  const text = readText(value);
+  if (text && !choices.includes(text)) throw new Error(`${name} 必须是 ${choices.join("、")} 之一。`);
+  return text;
+}
+
+function readRedditFilters(input) {
+  const subreddit = readText(input.subreddit).replace(/^\/?r\//i, "");
+  if (subreddit && !/^\w{2,21}$/.test(subreddit)) throw new Error("subreddit 名称无效。");
+  const sort = readChoice(input.sort, "sort", SORTS);
+  const timeRange = readChoice(input.time_range, "time_range", TIME_RANGES);
+  return { ...(subreddit ? { subreddit } : {}), ...(sort ? { sort } : {}), ...(timeRange ? { time_range: timeRange } : {}) };
+}
+
+function readTargetCount(value, { fallback, max }) {
+  const targetCount = value ?? fallback;
+  if (!Number.isInteger(targetCount) || targetCount < 1 || targetCount > max) {
+    throw new Error(max === 1 ? "获取单个 Pin 时 targetCount 只能是 1。" : `targetCount 必须是 1-${max} 的整数。`);
+  }
+  return targetCount;
+}
+
+// 宿主不保证按 JSON Schema 校验参数，这里再校验一次，避免无效请求拉起浏览器。
+function toCommunityRequest(args) {
+  const input = args && typeof args === "object" ? args : {};
+  const platform = readText(input.platform).toLowerCase();
+  if (!PLATFORM_NAMES.includes(platform)) throw new Error(`platform 必须是 ${PLATFORM_NAMES.join("、")} 之一。`);
+  const query = readText(input.query);
+  const url = readText(input.url);
+  if (Boolean(query) === Boolean(url)) throw new Error("query 和 url 必须且只能传一个。");
+
+  const config = PLATFORMS[platform];
+  const filters = readRedditFilters(input);
+  const filterNames = Object.keys(filters);
+  if (filterNames.length && (platform !== "reddit" || url)) {
+    throw new Error(`${filterNames.join("、")} 只能用于 reddit 搜索。`);
+  }
+  if (query.length > config.maxQueryLength) throw new Error(`query 不能超过 ${config.maxQueryLength} 个字符。`);
+  if (url && !config.urlPattern.test(url)) throw new Error(config.urlHint);
+
+  const target = query ? config.search : config.detail;
+  const saveDir = readText(input.save_dir);
+  return {
+    action: target.action,
+    params: {
+      ...(query ? { query } : { url }),
+      ...filters,
+      targetCount: readTargetCount(input.targetCount, target),
+      ...(saveDir ? { save_dir: saveDir } : {})
+    }
+  };
+}
+
+const getCommunityHomeUrl = (action) => ACTION_HOMES.get(String(action || "")) || "";
+
+module.exports = { COMMUNITY_TOOLS, isCommunityTool, toCommunityRequest, getCommunityHomeUrl };
