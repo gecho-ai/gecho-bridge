@@ -23,6 +23,7 @@ const path = require("path");
 const packageJson = require("./package.json");
 const { getDefaultDataDir } = require("./data-dir");
 const { isHardActionResultFailure, normalizeActionResult } = require("./action-result");
+const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest } = require("./commerce-tools");
 
 const SERVICE_BASE_URL = "http://127.0.0.1:18793";
 const HTTP_SERVICE_URL = `${SERVICE_BASE_URL}/search`;
@@ -46,7 +47,8 @@ const SUPPORTED_TOOL_NAMES = new Set([
   "facebook_reels_search",
   "amazon_search",
   "amazon_product",
-  "amazon_reviews"
+  "amazon_reviews",
+  ...COMMERCE_TOOLS.map((tool) => tool.name)
 ]);
 
 const CLIENT_VERSION = packageJson.version;
@@ -309,7 +311,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             url: { type: "string", description: "TikTok 视频详情页 URL，例如 https://www.tiktok.com/@user/video/123..." },
-            targetCount: { type: "number", description: "最多采集的评论及回复数量，默认且上限为 200", default: 200, maximum: 200 },
+            targetCount: { type: "integer", minimum: 1, description: "最多采集的可见评论数量，默认且上限为 200", default: 200, maximum: 200 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
           required: ["url"]
@@ -417,7 +419,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           },
           required: ["product_url"]
         }
-      }
+      },
+      ...COMMERCE_TOOLS
     ]
   };
 });
@@ -442,6 +445,12 @@ function applySocialSearchDefaults(toolName, args) {
   const effectiveMode = next.collectionMode || (isLegacyRanked ? "ranked" : "list");
   if (typeof next.includeComments !== "boolean") next.includeComments = effectiveMode === "ranked";
   return next;
+}
+
+// 多数工具名就是扩展动作名，参数补齐默认后透传；电商工具按 platform 映射到具体动作。
+function toServiceRequest(toolName, args) {
+  if (isCommerceTool(toolName)) return toCommerceRequest(toolName, args);
+  return { action: toolName, params: applySocialSearchDefaults(toolName, args) };
 }
 
 // 2. 转发工具请求到 Service 层
@@ -589,6 +598,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
   // 只转发已在 ListTools 中公开的官方工具，避免未文档化能力暴露出去
   if (SUPPORTED_TOOL_NAMES.has(toolName) && toolName !== "check_insight_status") {
+    let serviceRequest;
+    try {
+      serviceRequest = toServiceRequest(toolName, args);
+    } catch (e) {
+      return { content: [{ type: "text", text: `❌ 参数错误: ${e.message}` }], isError: true };
+    }
+
     // 设置进度上报定时器 (心跳)，防止 MCP 客户端超时
     let progressValue = 0;
     
@@ -658,11 +674,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           reject(new Error("Service Layer request timed out (600s)"));
         });
         
-        // 【核心改动】：直接将工具名作为 action，社交搜索参数补齐默认后作为 payload 透传
-        const normalizedArgs = applySocialSearchDefaults(toolName, args);
-        req.write(JSON.stringify({ 
-          action: toolName, 
-          ...normalizedArgs 
+        req.write(JSON.stringify({
+          action: serviceRequest.action,
+          ...serviceRequest.params
         }));
         req.end();
       });
@@ -759,9 +773,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       
       if (toolName === "tiktok_video" && result.length > 0) {
         const video = result[0] || {};
-        const comments = Array.isArray(video.comments) ? video.comments : [];
+        const { comment_list, comments: legacyComments, ...detail } = video;
+        const comments = Array.isArray(comment_list) ? comment_list :
+          Array.isArray(legacyComments) ? legacyComments : [];
         const preview = {
-          ...video,
+          ...detail,
           comments: comments.slice(0, 20),
           commentsPreviewed: Math.min(comments.length, 20)
         };
@@ -769,7 +785,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: `✅ [${toolName}] 视频详情与评论获取成功，共采集 ${comments.length} 条评论及回复。\n` +
+              text: `✅ [${toolName}] 视频详情已获取，共采集 ${comments.length} 条评论。\n` +
                     saveLine +
                     actionResultMetaLine +
                     `以下仅展示前 ${preview.commentsPreviewed} 条评论，完整数据请查看保存文件：\n` +

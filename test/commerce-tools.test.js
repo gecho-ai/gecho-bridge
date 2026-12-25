@@ -1,0 +1,61 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest, getCommerceHomeUrl } = require("../commerce-tools");
+
+const mcpClientSource = fs.readFileSync(path.join(__dirname, "..", "mcp-client.js"), "utf8");
+
+test("commerce platforms are a parameter of three tools", () => {
+  assert.deepEqual(COMMERCE_TOOLS.map((tool) => tool.name), ["ecommerce_search", "ecommerce_product", "ecommerce_reviews"]);
+  for (const { name, inputSchema } of COMMERCE_TOOLS) {
+    assert.ok(isCommerceTool(name));
+    assert.deepEqual(inputSchema.properties.platform.enum, ["taobao", "1688", "ozon", "shopee", "mercadolibre"]);
+    assert.ok(inputSchema.required.includes("platform"));
+  }
+  assert.equal(isCommerceTool("amazon_search"), false);
+  assert.equal(isCommerceTool("toString"), false);
+});
+
+test("the Bridge stays within 17 public tools", () => {
+  const listed = mcpClientSource.match(/^ {8}name: "/gm) || [];
+  assert.equal(listed.length + COMMERCE_TOOLS.length, 17);
+});
+
+test("tool calls map to extension actions", () => {
+  assert.deepEqual(toCommerceRequest("ecommerce_search", { platform: "shopee", query: " tumbler ", country: "my", targetCount: 5 }), {
+    action: "shopee_search",
+    params: { query: "tumbler", country: "MY", targetCount: 5 }
+  });
+  assert.deepEqual(toCommerceRequest("ecommerce_search", { platform: "1688", query: "榨汁杯" }), {
+    action: "1688_search",
+    params: { query: "榨汁杯", targetCount: 20 }
+  });
+  assert.deepEqual(toCommerceRequest("ecommerce_product", { platform: "taobao", product_url: "123456", targetCount: 9 }), {
+    action: "taobao_product",
+    params: { product_url: "123456" }
+  });
+  assert.deepEqual(toCommerceRequest("ecommerce_reviews", { platform: "ozon", product_url: "https://www.ozon.ru/product/1/", save_dir: "/tmp/x" }), {
+    action: "ozon_reviews",
+    params: { product_url: "https://www.ozon.ru/product/1/", targetCount: 20, save_dir: "/tmp/x" }
+  });
+});
+
+test("invalid arguments are rejected before a browser is opened", () => {
+  const search = (args) => () => toCommerceRequest("ecommerce_search", { platform: "shopee", query: "cup", ...args });
+  assert.throws(search({ platform: "amazon" }), /platform/);
+  assert.throws(search({ platform: undefined }), /platform/);
+  assert.throws(search({ query: "  " }), /query/);
+  assert.throws(search({ query: "a".repeat(201) }), /query/);
+  assert.throws(search({ country: "MX" }), /country/);
+  assert.throws(search({ platform: "taobao", country: "CN" }), /country/);
+  for (const targetCount of [0, 201, 1.5, "5"]) assert.throws(search({ targetCount }), /targetCount/);
+  assert.throws(() => toCommerceRequest("ecommerce_product", { platform: "ozon" }), /product_url/);
+  assert.throws(() => toCommerceRequest("ecommerce_search", undefined), /platform/);
+});
+
+test("browser launch targets the requested platform", () => {
+  assert.equal(getCommerceHomeUrl("1688_search"), "https://www.1688.com/");
+  assert.equal(getCommerceHomeUrl("mercadolibre_reviews"), "https://www.mercadolibre.com.mx/");
+  for (const action of ["amazon_search", "tiktok_product", "x_search", "", undefined]) assert.equal(getCommerceHomeUrl(action), "");
+});
