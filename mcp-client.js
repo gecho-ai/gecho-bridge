@@ -317,7 +317,7 @@ const listTools = () => {
       },
       {
         name: "tiktok_video",
-        description: "获取 TikTok 视频详情及评论。会打开视频详情页、展开评论并持续下滑采集。",
+        description: "获取 TikTok 视频详情及评论。详情含配乐、作者粉丝数、类目、相关搜索词、挂载的商品链接；评论含作者、点赞数、回复数和时间。会打开视频详情页、展开评论并持续下滑采集。",
         inputSchema: {
           type: "object",
           properties: {
@@ -330,7 +330,7 @@ const listTools = () => {
       },
       {
         name: "x_search",
-        description: "在 X (Twitter) 上搜索关键词，采集推文内容、互动数及作者信息。",
+        description: "在 X (Twitter) 上搜索关键词，采集推文内容、互动数、外链、媒体类型及作者的粉丝数和简介。要看某个账号的推文请用 market_discovery 的 x_account。",
         inputSchema: {
           type: "object",
           properties: {
@@ -392,7 +392,7 @@ const listTools = () => {
       },
       {
         name: "amazon_search",
-        description: "在 Amazon 上搜索关键词，自动采集多页商品信息（支持自动翻页）。传 seller_id 可查看某个卖家的全部商品，此时 query 可以不传。marketplace 可选，未传时默认 US。",
+        description: "在 Amazon 上搜索关键词，自动采集多页商品信息（支持自动翻页），标出广告位、标签、原价、优惠券和近一个月销量。传 seller_id 可查看某个卖家的全部商品，此时 query 可以不传。marketplace 可选，未传时默认 US。",
         inputSchema: {
           type: "object",
           properties: {
@@ -409,7 +409,7 @@ const listTools = () => {
       },
       {
         name: "amazon_product",
-        description: "获取 Amazon 商品详情页的完整数据（标题、价格、描述、变体、规格等）。marketplace 可选，裸 ASIN 未传时默认 US。",
+        description: "获取 Amazon 商品详情页的完整数据（标题、价格、原价、描述、变体、规格、类目排名、近一个月销量、评分分布等）。marketplace 可选，裸 ASIN 未传时默认 US。",
         inputSchema: {
           type: "object",
           properties: {
@@ -815,13 +815,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       
       if (toolName === "tiktok_video" && result.length > 0) {
         const video = result[0] || {};
-        const { comment_list, comments: legacyComments, ...detail } = video;
+        const { comment_list, comments: legacyComments, comment_items, ...detail } = video;
         const comments = Array.isArray(comment_list) ? comment_list :
           Array.isArray(legacyComments) ? legacyComments : [];
+        // comment_items 带作者、点赞和时间，有就优先展示。
+        const shown = (Array.isArray(comment_items) && comment_items.length ? comment_items : comments).slice(0, 20);
         const preview = {
           ...detail,
-          comments: comments.slice(0, 20),
-          commentsPreviewed: Math.min(comments.length, 20)
+          comments: shown,
+          commentsPreviewed: shown.length
         };
         return {
           content: [

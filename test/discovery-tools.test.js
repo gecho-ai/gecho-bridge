@@ -24,6 +24,17 @@ test("TikTok scenes map to extension actions", () => {
   assert.throws(() => toDiscoveryRequest({ scene: "tiktok_creator_search", query: "a", targetCount: 501 }), /targetCount/);
 });
 
+test("music, account and channel scenes accept ids, names and links", () => {
+  const query = (scene, value) => toDiscoveryRequest({ scene, query: value }).params.query;
+  assert.equal(query("tiktok_music", "6689804660171082501"), "6689804660171082501");
+  assert.equal(query("tiktok_music", "https://www.tiktok.com/music/sound-6689804660171082501"), "https://www.tiktok.com/music/sound-6689804660171082501");
+  assert.throws(() => query("tiktok_music", "summer"), /音乐编号/);
+  assert.deepEqual(toDiscoveryRequest({ scene: "x_account", query: "@nutribullet" }), { action: "x_account", params: { query: "nutribullet", targetCount: 30 } });
+  assert.throws(() => query("x_account", "two words"), /X 用户名/);
+  for (const value of ["@NutriBullet", "UCaaaaaaaaaaaaaaaaaaaaaa", "https://www.youtube.com/@NutriBullet/videos", "https://www.youtube.com/channel/UCaaaaaaaaaaaaaaaaaaaaaa"]) assert.equal(query("youtube_channel", value), value);
+  for (const bad of ["my channel", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"]) assert.throws(() => query("youtube_channel", bad), /YouTube/);
+});
+
 test("Amazon rankings check category, list and site", () => {
   assert.deepEqual(toDiscoveryRequest({ scene: "amazon_ranking", category: "Kitchen/289913", marketplace: "uk", page: 2 }), {
     action: "amazon_ranking",
