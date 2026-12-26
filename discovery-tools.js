@@ -1,5 +1,7 @@
 // TikTok、Amazon 的选品和找达人场景：合成一个工具，用 scene 区分（控制工具总数）。
 
+const { MAX_TARGET_COUNT } = require("./collect-limits");
+
 const RANKINGS = ["bestsellers", "new_releases", "most_wished_for", "most_gifted"];
 const MARKETPLACES = ["US", "UK", "DE", "JP", "IN"];
 const CATEGORY = /^[a-z][a-z\d-]{1,40}(?:\/\d{3,15})?$/;
@@ -8,10 +10,10 @@ const TIKTOK = "https://www.tiktok.com/";
 const AMAZON = "https://www.amazon.com/";
 
 const SCENES = {
-  tiktok_hashtag: { home: TIKTOK, fallback: 30, max: 200 },
-  tiktok_creator_search: { home: TIKTOK, fallback: 20, max: 100 },
+  tiktok_hashtag: { home: TIKTOK, fallback: 30, max: MAX_TARGET_COUNT },
+  tiktok_creator_search: { home: TIKTOK, fallback: 20, max: 500 },
   tiktok_creator_profile: { home: TIKTOK, fallback: 1, max: 1 },
-  tiktok_shop_category: { home: "https://shop.tiktok.com/", fallback: 30, max: 200 },
+  tiktok_shop_category: { home: "https://shop.tiktok.com/", fallback: 30, max: MAX_TARGET_COUNT },
   amazon_ranking: { home: AMAZON, fallback: 50, max: 50 }
 };
 const SCENE_NAMES = Object.keys(SCENES);
@@ -30,7 +32,7 @@ const DISCOVERY_TOOLS = [
         ranking: { type: "string", enum: RANKINGS, description: "仅 amazon_ranking：畅销、新品、心愿单、礼品榜，默认 bestsellers" },
         marketplace: { type: "string", enum: MARKETPLACES, description: "仅 amazon_ranking：站点，默认 US" },
         page: { type: "integer", minimum: 1, maximum: 2, description: "仅 amazon_ranking：每页 50 名，默认 1" },
-        targetCount: { type: "integer", minimum: 1, maximum: 200, description: "结果数；话题和分类默认 30、最多 200，找达人默认 20、最多 100，榜单每页最多 50" },
+        targetCount: { type: "integer", minimum: 1, maximum: MAX_TARGET_COUNT, description: "结果数；话题和分类默认 30、最多 1000，找达人默认 20、最多 500，榜单每页最多 50" },
         save_dir: { type: "string", description: "可选的保存目录绝对路径" }
       },
       required: ["scene"],

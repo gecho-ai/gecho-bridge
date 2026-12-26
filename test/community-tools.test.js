@@ -48,21 +48,21 @@ test("YouTube arguments select the extension action", () => {
   }
   assert.throws(() => youtube({ query: "a", sort: "top" }), /sort/);
   assert.throws(() => youtube({ query: "a".repeat(201) }), /query/);
-  assert.throws(() => youtube({ url: VIDEO_URL, targetCount: 501 }), /targetCount/);
+  assert.throws(() => youtube({ url: VIDEO_URL, targetCount: 1001 }), /targetCount/);
 });
 
 test("search-only platforms reject links", () => {
   for (const platform of ["threads", "tumblr"]) {
     assert.deepEqual(toCommunityRequest({ platform, query: "blender" }), { action: `${platform}_search`, params: { query: "blender", targetCount: 25 } });
     assert.throws(() => toCommunityRequest({ platform, url: `https://www.${platform}.com/a` }), /query/);
-    assert.throws(() => toCommunityRequest({ platform, query: "a", targetCount: 101 }), /targetCount/);
+    assert.throws(() => toCommunityRequest({ platform, query: "a", targetCount: 501 }), /targetCount/);
     assert.match(getCommunityHomeUrl(`${platform}_search`), /^https:/);
   }
 });
 
 test("Instagram opens posts one by one, so it reads fewer", () => {
   assert.deepEqual(toCommunityRequest({ platform: "instagram", query: "blender" }), { action: "instagram_search", params: { query: "blender", targetCount: 12 } });
-  assert.throws(() => toCommunityRequest({ platform: "instagram", query: "a", targetCount: 31 }), /targetCount/);
+  assert.throws(() => toCommunityRequest({ platform: "instagram", query: "a", targetCount: 101 }), /targetCount/);
   assert.throws(() => toCommunityRequest({ platform: "instagram", url: "https://www.instagram.com/p/a/" }), /query/);
   assert.match(getCommunityHomeUrl("instagram_search"), /^https:/);
 });
@@ -76,8 +76,8 @@ test("Trustpilot arguments select the extension action", () => {
   for (const bad of ["https://blendjet.com", "https://www.trustpilot.com/reviews/6b278def7e8e843da0411ab3", "https://trustpilot.com.evil.test/review/a.com"]) {
     assert.throws(() => trustpilot({ url: bad }), /trustpilot/);
   }
-  assert.throws(() => trustpilot({ url, targetCount: 201 }), /targetCount/);
-  assert.throws(() => trustpilot({ query: "a", targetCount: 101 }), /targetCount/);
+  assert.throws(() => trustpilot({ url, targetCount: 1001 }), /targetCount/);
+  assert.throws(() => trustpilot({ query: "a", targetCount: 501 }), /targetCount/);
 });
 
 test("invalid arguments are rejected before a browser is opened", () => {
@@ -98,8 +98,8 @@ test("invalid arguments are rejected before a browser is opened", () => {
   assert.throws(() => pinterest({ query: "a".repeat(201) }), /query/);
   assert.throws(() => reddit({ query: "a", sort: "best" }), /sort/);
   assert.throws(() => reddit({ query: "a", time_range: "decade" }), /time_range/);
-  for (const targetCount of [0, 201, 1.5, "5"]) assert.throws(() => reddit({ query: "a", targetCount }), /targetCount/);
-  assert.throws(() => reddit({ url: POST_URL, targetCount: 501 }), /targetCount/);
+  for (const targetCount of [0, 1001, 1.5, "5"]) assert.throws(() => reddit({ query: "a", targetCount }), /targetCount/);
+  assert.throws(() => reddit({ url: POST_URL, targetCount: 1001 }), /targetCount/);
   assert.throws(() => pinterest({ url: PIN_URL, targetCount: 2 }), /targetCount/);
 });
 

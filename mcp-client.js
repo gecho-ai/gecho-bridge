@@ -28,8 +28,11 @@ const { userActionMessage } = require("./user-action");
 const { WEBSITE_TOOLS, isWebsiteTool, toWebsiteRequest } = require("./website-tools");
 const { DISCOVERY_TOOLS, isDiscoveryTool, toDiscoveryRequest } = require("./discovery-tools");
 const { COMMUNITY_TOOLS, isCommunityTool, toCommunityRequest } = require("./community-tools");
+const { BATCH_TOOLS, isBatchTool, toBatchRequest, describeBatch } = require("./batch-collect");
+const { partialHint } = require("./partial-hint");
+const { withCheckedCounts } = require("./collect-limits");
 
-const SERVICE_BASE_URL = "http://127.0.0.1:18793";
+const SERVICE_BASE_URL = `http://127.0.0.1:${Number(process.env.GECHO_HTTP_PORT || 18793)}`;
 const HTTP_SERVICE_URL = `${SERVICE_BASE_URL}/search`;
 const PING_URL = `${SERVICE_BASE_URL}/ping`;
 const SHUTDOWN_URL = `${SERVICE_BASE_URL}/shutdown`;
@@ -55,7 +58,8 @@ const SUPPORTED_TOOL_NAMES = new Set([
   ...COMMERCE_TOOLS.map((tool) => tool.name),
   ...COMMUNITY_TOOLS.map((tool) => tool.name),
   ...WEBSITE_TOOLS.map((tool) => tool.name),
-  ...DISCOVERY_TOOLS.map((tool) => tool.name)
+  ...DISCOVERY_TOOLS.map((tool) => tool.name),
+  ...BATCH_TOOLS.map((tool) => tool.name)
 ]);
 
 const CLIENT_VERSION = packageJson.version;
@@ -64,7 +68,7 @@ const server = new Server(
   { name: "tiktok-bridge-client", version: CLIENT_VERSION },
   {
     capabilities: { tools: {} },
-    instructions: "用户明确要求在 YouTube Shorts 或 Facebook Reels 搜索、采集内容时，优先调用对应的 Gecho bridge 工具。普通列表采集使用 collectionMode=list，并把用户要的条数写入 resultLimit（例如“采集 50 条”传 resultLimit: 50），不要用 targetCount 表示输出条数；只有需要扩大候选池并按点赞分析时才用 collectionMode=ranked。仅当用户明确需要评论时才设置 includeComments=true。返回 partial 时说明已获得数量和原因，不要自动重开整单。"
+    instructions: "用户明确要求在 YouTube Shorts 或 Facebook Reels 搜索、采集内容时，优先调用对应的 Gecho bridge 工具。普通列表采集使用 collectionMode=list，并把用户要的条数写入 resultLimit（例如“采集 50 条”传 resultLimit: 50），不要用 targetCount 表示输出条数；只有需要扩大候选池并按点赞分析时才用 collectionMode=ranked。仅当用户明确需要评论时才设置 includeComments=true。返回 partial 时说明已获得数量和原因，不要自动重开整单。用户要多个视频、帖子或商品的详情评论时，用 batch_collect 一次提交，不要逐个调用。用户说了要多少条，就把数量写进 targetCount 或 resultLimit。"
   }
 );
 
@@ -222,7 +226,7 @@ async function restartServiceRunning() {
 
 function shouldRestartServiceForError(message, toolName) {
   const text = String(message || "");
-  if ((toolName === "tiktok_insight" || toolName === "tiktok_influencer" || toolName === "check_insight_status") && (text.includes("Not found") || text.includes("HTTP 404"))) {
+  if ((toolName === "tiktok_insight" || toolName === "tiktok_influencer" || toolName === "batch_collect" || toolName === "check_insight_status") && (text.includes("Not found") || text.includes("HTTP 404"))) {
     return true;
   }
   return false;
@@ -234,7 +238,7 @@ function shouldRecoverServiceForError(message) {
 }
 
 // 1. 定义工具
-server.setRequestHandler(ListToolsRequestSchema, async () => {
+const listTools = () => {
   return {
     tools: [
       {
@@ -244,7 +248,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             query: { type: "string", description: "搜索关键词 (例如: '猫薄荷')" },
-            targetCount: { type: "number", description: "预期采集的数量，默认 100", default: 100 },
+            targetCount: { type: "number", description: "预期采集的数量，默认 100，最多 1000", default: 100, minimum: 1, maximum: 1000 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径（请提供文件夹路径，不要带 .json 等文件后缀，例如: '/Users/xxx/data'）" }
           },
           required: ["query"]
@@ -264,11 +268,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "check_insight_status",
-        description: "根据 job_id 查询异步洞察任务（如 tiktok_insight）的执行状态和结果。如果状态为 running，请等待几秒后再次查询。",
+        description: "根据 job_id 查询异步任务（tiktok_insight、batch_collect）的执行状态和结果。如果状态为 running，请等待几秒后再次查询。",
         inputSchema: {
           type: "object",
           properties: {
-            jobId: { type: "string", description: "从 tiktok_insight 获得的 job_id" }
+            jobId: { type: "string", description: "从 tiktok_insight 或 batch_collect 获得的 job_id" }
           },
           required: ["jobId"]
         }
@@ -280,7 +284,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             uniqueId: { type: "string", description: "达人的 unique_id (例如: 'zachking')" },
-            targetCount: { type: "number", description: "预期采集的视频数量，默认 100", default: 100 },
+            targetCount: { type: "number", description: "预期采集的视频数量，默认 100，最多 1000", default: 100, minimum: 1, maximum: 1000 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
           required: ["uniqueId"]
@@ -293,7 +297,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             query: { type: "string", description: "搜索关键词 (例如: 'lulu clothes')" },
-            targetCount: { type: "number", description: "预期获取的商品数量，默认 100，设为更高值以获取更多数据", default: 100 },
+            targetCount: { type: "number", description: "预期获取的商品数量，默认 100，最多 1000", default: 100, minimum: 1, maximum: 1000 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径（请提供文件夹路径，不要带 .json 等文件后缀，例如: '/Users/xxx/data'）" }
           },
           required: ["query"]
@@ -318,7 +322,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             url: { type: "string", description: "TikTok 视频详情页 URL，例如 https://www.tiktok.com/@user/video/123..." },
-            targetCount: { type: "integer", minimum: 1, description: "最多采集的可见评论数量，默认且上限为 200", default: 200, maximum: 200 },
+            targetCount: { type: "integer", minimum: 0, description: "最多采集的评论数量，默认 200，最多 1000；传 0 只取视频信息，不打开评论，速度快很多", default: 200, maximum: 1000 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
           required: ["url"]
@@ -331,7 +335,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             query: { type: "string", description: "搜索关键词 (例如: 'trump')" },
-            targetCount: { type: "number", description: "预期采集的推文数量，默认 100", default: 100 },
+            targetCount: { type: "number", description: "预期采集的推文数量，默认 100，最多 1000", default: 100, minimum: 1, maximum: 1000 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
           required: ["query"]
@@ -344,7 +348,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             url: { type: "string", description: "推文详情页 URL (例如: 'https://x.com/user/status/123...')" },
-            targetCount: { type: "number", description: "预期采集的评论数量，默认 100", default: 100 },
+            targetCount: { type: "number", description: "预期采集的评论数量，默认 100，最多 1000", default: 100, minimum: 1, maximum: 1000 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
           required: ["url"]
@@ -358,10 +362,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {
             query: { type: "string", description: "搜索关键词 (例如: 'portable blender')" },
             collectionMode: { type: "string", enum: ["list", "ranked"], default: "list", description: "普通列表采集选 list；扩大候选池并按点赞分析选 ranked。" },
-            resultLimit: { type: "integer", minimum: 1, maximum: 200, default: 20, description: "期望返回的内容条数。用户要求 10/50 条时传 10/50。" },
-            candidateLimit: { type: "integer", minimum: 1, maximum: 200, description: "排名分析的候选数；列表采集通常省略，实际值不得小于 resultLimit。" },
+            resultLimit: { type: "integer", minimum: 1, maximum: 500, default: 20, description: "期望返回的内容条数，最多 500。用户要求 10/50 条时传 10/50。超过 200 条时会自动延长采集时间。" },
+            candidateLimit: { type: "integer", minimum: 1, maximum: 500, description: "排名分析的候选数；列表采集通常省略，实际值不得小于 resultLimit。" },
             includeComments: { type: "boolean", description: "是否补全评论。list 默认 false，ranked/旧调用默认 true；动态评论可能无法补全，会返回 partial。" },
-            timeBudgetMs: { type: "integer", minimum: 1, maximum: 50000, description: "扩展执行的剩余预算（含启动、候选、详情），最多 50000；未传时默认 50000。" },
+            timeBudgetMs: { type: "integer", minimum: 1, maximum: 540000, description: "扩展执行的剩余预算（含启动、候选、详情），最多 540000；未传时 200 条以内为 50000，更多时按条数延长。客户端会等更久时可以调大，以采到更多。" },
             targetCount: { type: "number", description: "旧参数：候选采集数量，默认 200，范围 20-200（最终仍按点赞返回前 20）。新调用请改用 collectionMode/resultLimit。", default: 200, minimum: 20, maximum: 200 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
@@ -376,10 +380,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {
             query: { type: "string", description: "搜索关键词 (例如: 'portable blender')" },
             collectionMode: { type: "string", enum: ["list", "ranked"], default: "list", description: "普通列表采集选 list；扩大候选池并按点赞分析选 ranked。" },
-            resultLimit: { type: "integer", minimum: 1, maximum: 200, default: 20, description: "期望返回的内容条数。用户要求 10/50 条时传 10/50。" },
-            candidateLimit: { type: "integer", minimum: 1, maximum: 200, description: "排名分析的候选数；列表采集通常省略，实际值不得小于 resultLimit。" },
+            resultLimit: { type: "integer", minimum: 1, maximum: 500, default: 20, description: "期望返回的内容条数，最多 500。用户要求 10/50 条时传 10/50。超过 200 条时会自动延长采集时间。" },
+            candidateLimit: { type: "integer", minimum: 1, maximum: 500, description: "排名分析的候选数；列表采集通常省略，实际值不得小于 resultLimit。" },
             includeComments: { type: "boolean", description: "是否补全评论。list 默认 false，ranked/旧调用默认 true；动态评论可能无法补全，会返回 partial。" },
-            timeBudgetMs: { type: "integer", minimum: 1, maximum: 50000, description: "扩展执行的剩余预算（含启动、候选、详情），最多 50000；未传时默认 50000。" },
+            timeBudgetMs: { type: "integer", minimum: 1, maximum: 540000, description: "扩展执行的剩余预算（含启动、候选、详情），最多 540000；未传时 200 条以内为 50000，更多时按条数延长。客户端会等更久时可以调大，以采到更多。" },
             targetCount: { type: "number", description: "旧参数：候选采集数量，默认 200，范围 20-200（最终仍按点赞返回前 20）。新调用请改用 collectionMode/resultLimit。", default: 200, minimum: 20, maximum: 200 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
@@ -396,7 +400,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             seller_id: { type: "string", description: "可选的卖家编号，来自 amazon_product 返回的 sellerId" },
             sort: { type: "string", enum: ["relevance", "price_low", "price_high", "reviews", "newest", "bestselling"], description: "可选排序，默认 relevance" },
             marketplace: { type: "string", description: "可选 Amazon 站点国家码，例如 US、IN；未传时默认 US", default: "US" },
-            targetPages: { type: "number", description: "预期采集的页数，默认 5 (约100条)", default: 5 },
+            targetCount: { type: "integer", minimum: 1, maximum: 1000, description: "需要的商品数量，采够就停；不传时按 targetPages 采集" },
+            targetPages: { type: "number", minimum: 1, maximum: 20, description: "采集页数，默认 5，最多 20；用户说的是商品数量时用 targetCount" },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
           required: []
@@ -423,7 +428,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           properties: {
             product_url: { type: "string", description: "商品详情页 URL 或 ASIN (例如: 'B0CXJJHY8B' 或 'https://www.amazon.com/product-reviews/...') " },
             marketplace: { type: "string", description: "可选 Amazon 站点国家码，例如 US、IN；仅传 ASIN 时用于确定站点，未传时默认 US", default: "US" },
-            targetCount: { type: "number", description: "预期采集的评论数量，默认 100", default: 100 },
+            targetCount: { type: "number", description: "预期采集的评论数量，默认 100，最多 1000", default: 100, minimum: 1, maximum: 1000 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
           required: ["product_url"]
@@ -432,10 +437,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       ...COMMERCE_TOOLS,
       ...COMMUNITY_TOOLS,
       ...WEBSITE_TOOLS,
-      ...DISCOVERY_TOOLS
+      ...DISCOVERY_TOOLS,
+      ...BATCH_TOOLS
     ]
   };
-});
+};
+server.setRequestHandler(ListToolsRequestSchema, async () => listTools());
+
+const argumentNames = (toolName) => Object.keys(listTools().tools.find(({ name }) => name === toolName)?.inputSchema.properties || {});
 
 const SOCIAL_SEARCH_TOOLS = new Set(["youtube_shorts_search", "facebook_reels_search"]);
 
@@ -465,14 +474,15 @@ function toServiceRequest(toolName, args) {
   if (isCommunityTool(toolName)) return toCommunityRequest(args);
   if (isWebsiteTool(toolName)) return toWebsiteRequest(args);
   if (isDiscoveryTool(toolName)) return toDiscoveryRequest(args);
-  return { action: toolName, params: applySocialSearchDefaults(toolName, args) };
+  if (isBatchTool(toolName)) return toBatchRequest(args, toServiceRequest, argumentNames);
+  return { action: toolName, params: withCheckedCounts(toolName, applySocialSearchDefaults(toolName, args)) };
 }
 
 // 2. 转发工具请求到 Service 层
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const toolName = request.params.name;
   const args = request.params.arguments;
-  const progressToken = request.params._metadata?.progressToken;
+  const progressToken = request.params._meta?.progressToken ?? request.params._metadata?.progressToken;
 
   // 处理 check_insight_status 工具
   if (toolName === "check_insight_status") {
@@ -538,6 +548,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const lastUpdateSec = statusResponse.lastUpdateAt
           ? Math.floor((Date.now() - statusResponse.lastUpdateAt) / 1000)
           : -1;
+        const waitingFor = userActionMessage((await getServiceInfo())?.userAction);
         const progressPart = typeof statusResponse.progress === "number"
           ? `, progress=${statusResponse.progress}`
           : "";
@@ -546,7 +557,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             type: "text",
             text:
               `⏳ 任务 [${jobId}] 仍在执行中 ` +
-              `(已耗时 ${elapsedSec >= 0 ? elapsedSec : "未知"} 秒, stage=${stage}, attempt=${attempt}, retries=${retryCount}, lastUpdateAgo=${lastUpdateSec >= 0 ? lastUpdateSec : "未知"}s${progressPart})，请稍后再次查询。`
+              `(已耗时 ${elapsedSec >= 0 ? elapsedSec : "未知"} 秒, stage=${stage}, attempt=${attempt}, retries=${retryCount}, lastUpdateAgo=${lastUpdateSec >= 0 ? lastUpdateSec : "未知"}s${progressPart})，请稍后再次查询。${waitingFor ? `\n${waitingFor}` : ""}`
           }]
         };
       }
@@ -586,10 +597,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return { content: [{ type: "text", text: `❌ 异常: 插件未返回数组格式的结果` }], isError: true };
       }
 
+      if (statusResponse.action === "batch_collect") {
+        const { ok = 0, partial = 0, failed = 0, skipped = 0 } = statusResult.meta || {};
+        return {
+          content: [{
+            type: "text",
+            text: `✅ 批量任务 [${jobId}] 已结束：完成 ${ok}，部分 ${partial}，失败 ${failed}，未执行 ${skipped}。\n${describeBatch(result, statusResponse.savePath)}`
+          }]
+        };
+      }
+
       const savePath = statusResponse.savePath || "";
       const saveLine = savePath ? `📂 数据已存: ${savePath}\n\n` : "";
       const statusMetaLine = statusResult.meta
-        ? `📊 采集状态: ${statusResult.meta.status || "unknown"}${statusResult.meta.reason ? ` (${statusResult.meta.reason})` : ""}\n`
+        ? `📊 采集状态: ${statusResult.meta.status || "unknown"}${statusResult.meta.reason ? ` (${statusResult.meta.reason})` : ""}\n${partialHint(statusResult.meta)}`
         : "";
       const top20 = result.slice(0, 20);
 
@@ -654,14 +675,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }, 10000); // 频率提高到 10 秒一次
 
     try {
-      const isAsyncTool = toolName === "tiktok_insight";
+      const isAsyncTool = toolName === "tiktok_insight" || isBatchTool(toolName);
       const targetUrl = isAsyncTool ? `${SERVICE_BASE_URL}/async-action` : HTTP_SERVICE_URL;
 
       const requestService = () => new Promise((resolve, reject) => {
         const req = http.request(targetUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          timeout: 600000 // 10分钟超时
+          timeout: 900000 // 采集最长 10 分钟，另留等用户登录或验证的时间
         }, (res) => {
           let body = "";
           res.on("data", (chunk) => body += chunk);
@@ -688,7 +709,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         req.on("timeout", () => {
           req.destroy();
           clearInterval(progressInterval);
-          reject(new Error("Service Layer request timed out (600s)"));
+          reject(new Error("Service Layer request timed out (900s)"));
         });
         
         req.write(JSON.stringify({
@@ -718,7 +739,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const actionResult = normalizeActionResult(serviceResponse);
       const actionResultMeta = actionResult.meta || {};
       const actionResultMetaLine = actionResult.meta
-        ? `\n📊 采集状态: ${actionResultMeta.status || "unknown"}${actionResultMeta.reason ? ` (${actionResultMeta.reason})` : ""}\n`
+        ? `\n📊 采集状态: ${actionResultMeta.status || "unknown"}${actionResultMeta.reason ? ` (${actionResultMeta.reason})` : ""}\n${partialHint(actionResultMeta)}`
         : "";
 
       if (serviceResponse.error) {
@@ -747,6 +768,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       if (serviceResponse.jobId) {
         const anticipatedPath = serviceResponse.savePath || "";
         const actionDesc = toolName === "tiktok_insight" ? "深度洞察任务" :
+                           isBatchTool(toolName) ? `批量采集任务（${serviceRequest.params.items.length} 个目标，同时进行 ${serviceRequest.params.concurrency} 个）` :
                            toolName === "tiktok_influencer" ? "达人采集任务" : "异步采集任务";
         const pathMsg = anticipatedPath ? `\n\n📂 预期保存路径: ${anticipatedPath}\n(请在任务自动结束后前往该文件查看完整数据)` : "";
         
@@ -802,7 +824,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           content: [
             {
               type: "text",
-              text: `✅ [${toolName}] 视频详情已获取，共采集 ${comments.length} 条评论。\n` +
+              text: `✅ [${toolName}] 视频详情已获取，共采集 ${comments.length} 条评论${video.comment_count > comments.length ? `（页面显示共 ${video.comment_count} 条）` : ""}。\n` +
                     saveLine +
                     actionResultMetaLine +
                     `以下仅展示前 ${preview.commentsPreviewed} 条评论，完整数据请查看保存文件：\n` +

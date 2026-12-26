@@ -27,6 +27,10 @@ const { getCommunityHomeUrl } = require("./community-tools");
 const { getWebsiteHomeUrl } = require("./website-tools");
 const { getDiscoveryHomeUrl } = require("./discovery-tools");
 const { toUserAction, findUserAction } = require("./user-action");
+const { createAttemptTimer } = require("./attempt-timer");
+const { createEventLog } = require("./event-log");
+const { runBatch, batchMeta, toBatchItemResult } = require("./batch-collect");
+const { JOB_COLLECT_LIMIT_MS, RESULT_GRACE_MS } = require("./collect-limits");
 const { ScheduledTaskStore, getPublicScheduledTask } = require("./scheduled-task-store");
 const { ScheduledTaskScheduler } = require("./scheduled-task-scheduler");
 
@@ -107,9 +111,12 @@ let scheduledTaskStore = null;
 let scheduledTaskScheduler = null;
 const BRIDGE_TRACE_LIMIT = 100;
 const bridgeTrace = [];
+const writeEventLog = createEventLog(path.join(JOBS_DIR, "bridge_events.jsonl"));
 
 function traceBridgeEvent(event, details = {}) {
-  bridgeTrace.push({ at: Date.now(), event, ...details });
+  const entry = { at: Date.now(), event, ...details };
+  bridgeTrace.push(entry);
+  void writeEventLog(entry);
   if (bridgeTrace.length > BRIDGE_TRACE_LIMIT) bridgeTrace.shift();
 }
 
@@ -122,6 +129,8 @@ function updateOnboardingRuntime(update) {
 const asyncJobs = new Map();
 const requestIndex = new Map();
 const ASYNC_ATTEMPT_TIMEOUT_MS = 360000; // 单次尝试 6 分钟
+const SYNC_ATTEMPT_TIMEOUT_MS = 600000;
+const STATS_TIMEOUT_MS = 5000;
 let persistJobsTimer = null;
 let persistRequestIndexTimer = null;
 let cleanupTimer = null;
@@ -1045,6 +1054,17 @@ function loadAsyncJobsFromDisk() {
   }
 }
 
+/** 批量任务由服务控制进度，重启后无法继续；已完成的目标在结果文件里。 */
+function failInterruptedBatches() {
+  for (const [jobId, job] of asyncJobs) {
+    if (job?.action !== "batch_collect" || job.status !== "running") continue;
+    updateJob(jobId, {
+      status: "error", stage: "interrupted",
+      error: `The Bridge restarted during this batch (${job.stage}). Finished targets, if any, are saved in ${job.anticipatedSavePath}.`
+    });
+  }
+}
+
 function loadRequestIndexFromDisk() {
   try {
     if (!fs.existsSync(REQUEST_INDEX_PATH)) return;
@@ -1534,6 +1554,86 @@ async function runAsyncAttempt({ jobId, action, params, payload, attempt }) {
   }));
 }
 
+/** 发给插件并等待结果；超时也按结果返回，由调用方转成失败。 */
+function requestExtension({ connection, action, params, requestId, limitMs }) {
+  return new Promise((resolve) => {
+    const timer = createAttemptTimer(limitMs, () => {
+      pendingRequests.delete(requestId);
+      traceBridgeEvent("action_timeout", { requestId, action });
+      resolve({ data: [], errorCode: "BRIDGE_TIMEOUT", errorMessage: `Scraping timeout (${Math.floor(limitMs / 1000)}s) for action: ${action}` });
+    });
+    pendingRequests.set(requestId, {
+      action,
+      timer,
+      startedAt: Date.now(),
+      resolve: (result) => { timer.stop(); resolve(result); }
+    });
+    connection.socket.send(JSON.stringify({ method: "execute_action", params: { action, params }, requestId }));
+  });
+}
+
+/** 批量任务里的单个目标。 */
+async function runBatchItem(jobId, index, { action, params }, slot) {
+  const requestId = `svc-${Date.now()}-${requestIdCounter++}`;
+  const connection = await traceExtensionConnection(action, requestId);
+  if (!connection.connected) return { status: "failed", errorCode: "CONNECTION_LOST", errorMessage: extensionConnectionError(connection) };
+  const bridgeBrowserSessionId = retainBridgeOwnedBrowser(connection.launch?.bridgeBrowserSessionId, connection.browser);
+  traceBridgeEvent("action_dispatched", { action, requestId, jobId, index });
+  try {
+    const result = normalizeActionResult(await requestExtension({
+      connection, action, requestId,
+      params: { ...params, windowSlot: slot, collectLimitMs: JOB_COLLECT_LIMIT_MS },
+      limitMs: JOB_COLLECT_LIMIT_MS + RESULT_GRACE_MS
+    }));
+    return toBatchItemResult(result);
+  } finally {
+    releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "batch_item_finished");
+  }
+}
+
+async function runBatchJob(jobId, { items, concurrency }, savePath) {
+  const { results, stopCode } = await runBatch({
+    items,
+    concurrency,
+    runItem: (item, slot) => runBatchItem(jobId, items.indexOf(item), item, slot),
+    isWaitingUser: () => Boolean(findUserAction(pendingRequests.values())),
+    onUpdate: (current) => {
+      const done = current.filter((item) => item.status !== "skipped").length;
+      // 每完成一个就写文件，中途退出时已完成的部分仍在。
+      enqueueWrite(() => writeBatchFile(savePath, current), `write_batch:${jobId}`);
+      updateJob(jobId, { stage: `batch ${done}/${items.length}`, progress: Math.round(done / items.length * 100) });
+    }
+  });
+  const meta = batchMeta({ results, stopCode });
+  traceBridgeEvent(stopCode ? "batch_stopped" : "batch_finished", { jobId, ok: meta.ok, partial: meta.partial, failed: meta.failed, skipped: meta.skipped, code: stopCode || undefined });
+  let saveWarning = "";
+  await writeBatchFile(savePath, results).catch((error) => { saveWarning = error.message; });
+  updateJob(jobId, { status: "completed", stage: "completed", data: results, meta, savePath: saveWarning ? "" : savePath, saveWarning, completedAt: Date.now() });
+}
+
+async function writeBatchFile(savePath, results) {
+  await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
+  await writeFileAtomicAsync(savePath, JSON.stringify(results, null, 2));
+}
+
+function startBatchJob(payload) {
+  const { tool, items, concurrency, save_dir: saveDir } = payload;
+  if (!Array.isArray(items) || !items.length || items.some((item) => !item?.action || !item.params)) throw new Error("items 无效");
+  const jobId = `job-${Date.now()}-${requestIdCounter++}`;
+  const dataDir = saveDir || JOBS_DIR;
+  const savePath = /\.(?:json|csv)$/i.test(dataDir) ? dataDir : path.join(dataDir, `batch_${toSafeFileName(tool)}_${jobId}_results.json`);
+  asyncJobs.set(jobId, {
+    status: "running", stage: `batch 0/${items.length}`, action: "batch_collect", query: tool, startTime: Date.now(), createdAt: Date.now(),
+    retryCount: 0, attempt: 1, lastUpdateAt: Date.now(), anticipatedSavePath: savePath, events: []
+  });
+  schedulePersistAsyncJobs();
+  appendJobEvent(jobId, "job_created", { action: "batch_collect", tool, items: items.length, concurrency });
+  runBatchJob(jobId, { items, concurrency }, savePath).catch((error) => {
+    updateJob(jobId, { status: "error", stage: "batch_failed", error: error.message });
+  });
+  return { jobId, savePath };
+}
+
 async function dispatchScheduledTaskToExtension(task, run) {
   const action = String(task.triggerAction || "start_flywheel_task");
   const connection = await ensureExtensionConnection(action);
@@ -1761,7 +1861,13 @@ wss.on("connection", (ws, request) => {
         if (!pending) {
           console.warn(`WARN action_progress requestId not found: ${parsed.requestId}`);
         }
-        if (pending) pending.userAction = toUserAction(parsed, pending.action);
+        if (pending) {
+          pending.userAction = toUserAction(parsed, pending.action);
+          // 等用户处理的时间不算采集超时。
+          if (pending.userAction) pending.timer?.pause();
+          else pending.timer?.resume();
+          traceBridgeEvent("user_action", { requestId: parsed.requestId, action: pending.action, reason: pending.userAction?.reason || "resumed" });
+        }
         let jobIdForProgress = pending?.jobId || "";
         if (!jobIdForProgress) {
           const parsedRef = resolveJobRefByRequestId(parsed.requestId);
@@ -1849,6 +1955,7 @@ wss.on("connection", (ws, request) => {
 });
 
 loadAsyncJobsFromDisk();
+failInterruptedBatches();
 loadRequestIndexFromDisk();
 checkJobsStoreWritable();
 initializeScheduledTaskRuntime();
@@ -2291,6 +2398,15 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // 各平台的采集结果和卡点统计，数据在插件本机，这里只转发。
+  if (req.method === "GET" && req.url === "/collect-stats") {
+    const connection = getOpenExtensionConnection();
+    if (!connection) return sendJson(res, { error: "Browser extension is not connected" }, 503);
+    const requestId = `stats-${Date.now()}-${requestIdCounter++}`;
+    const result = await requestExtension({ connection, action: "get_collect_stats", params: {}, requestId, limitMs: STATS_TIMEOUT_MS });
+    return result.errorCode ? sendJson(res, { error: result.errorMessage || result.errorCode }, 502) : sendJson(res, result.data);
+  }
+
   if (req.method === "POST" && req.url === "/shutdown") {
     res.end(JSON.stringify({ status: "ok", message: "shutdown accepted" }));
     setTimeout(() => gracefulShutdown("remote_shutdown"), 20).unref?.();
@@ -2348,6 +2464,7 @@ const server = http.createServer(async (req, res) => {
           res.statusCode = 400;
           return res.end(JSON.stringify({ error: "Missing action" }));
         }
+        if (action === "batch_collect") return res.end(JSON.stringify({ success: true, ...startBatchJob(payload) }));
 
         const jobId = `job-${Date.now()}-${requestIdCounter++}`;
         const connection = await traceExtensionConnection(action, jobId + ":a1");
@@ -2427,32 +2544,7 @@ const server = http.createServer(async (req, res) => {
         traceBridgeEvent("action_dispatched", { action, requestId, async: false });
         // 通用透传逻辑：将 payload 中的所有参数（除去 action）作为 params 传给插件
         const { action: _a, ...params } = payload;
-        const result = await new Promise((resolve) => {
-          const timeoutId = setTimeout(() => {
-            pendingRequests.delete(requestId);
-            traceBridgeEvent("action_timeout", { requestId, async: false });
-            resolve({ error: `Scraping timeout (600s) for action: ${action}` });
-            releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "sync_action_timed_out");
-          }, 600000);
-
-          pendingRequests.set(requestId, {
-            resolve,
-            timeoutId,
-            action,
-            startedAt: Date.now()
-          });
-
-
-          
-          connection.socket.send(JSON.stringify({
-            method: "execute_action",
-            params: { 
-              action: action, 
-              params: params 
-            },
-            requestId: requestId
-          }));
-        });
+        const result = await requestExtension({ connection, action, params, requestId, limitMs: SYNC_ATTEMPT_TIMEOUT_MS });
 
         const actionResult = normalizeActionResult(result);
         const resultData = actionResult.data;

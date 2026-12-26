@@ -257,6 +257,15 @@ Suitable for category research and trend analysis.
 
 ---
 
+### 📦 Batch Collection (`batch_collect`)
+
+Collect up to 50 targets in one background job, for example details and comments for a list of TikTok videos.
+
+- `tool`: the collection tool to run; `targets`: its URLs or keywords; `args`: options shared by every target.
+- `concurrency`: windows open at the same time, default 3, maximum 4. Amazon search and TikTok Shop product details still run one at a time.
+- Check progress with `check_insight_status`. Keep the collection windows visible; minimized or fully covered windows stop loading.
+- Most tools accept `targetCount` up to 1000. For `tiktok_video`, `0` returns video details without comments.
+
 ## ⚙️ Storage Configuration
 
 To better manage data assets, the large amount of scraped results needs to be saved to disk. The plugin supports the following priority order:

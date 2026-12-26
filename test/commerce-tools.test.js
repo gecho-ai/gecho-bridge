@@ -79,7 +79,7 @@ test("invalid arguments are rejected before a browser is opened", () => {
   assert.throws(search({ query: "a".repeat(201) }), /query/);
   assert.throws(search({ country: "MX" }), /country/);
   assert.throws(search({ platform: "taobao", country: "CN" }), /country/);
-  for (const targetCount of [0, 201, 1.5, "5"]) assert.throws(search({ targetCount }), /targetCount/);
+  for (const targetCount of [0, 1001, 1.5, "5"]) assert.throws(search({ targetCount }), /targetCount/);
   assert.throws(() => toCommerceRequest("ecommerce_product", { platform: "ozon" }), /product_url/);
   assert.throws(() => toCommerceRequest("ecommerce_search", undefined), /platform/);
 });

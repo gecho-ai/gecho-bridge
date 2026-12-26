@@ -21,7 +21,7 @@ test("TikTok scenes map to extension actions", () => {
   assert.deepEqual(toDiscoveryRequest({ scene: "tiktok_shop_category", url }).params, { url, targetCount: 30 });
   assert.throws(() => toDiscoveryRequest({ scene: "tiktok_shop_category", url: "https://shop.tiktok.com/us/s?q=a" }), /分类页/);
   assert.throws(() => toDiscoveryRequest({ scene: "tiktok_hashtag" }), /query/);
-  assert.throws(() => toDiscoveryRequest({ scene: "tiktok_creator_search", query: "a", targetCount: 101 }), /targetCount/);
+  assert.throws(() => toDiscoveryRequest({ scene: "tiktok_creator_search", query: "a", targetCount: 501 }), /targetCount/);
 });
 
 test("Amazon rankings check category, list and site", () => {

@@ -31,7 +31,7 @@ const PLATFORM_NAMES = ["taobao", "1688", "ozon", "shopee", "mercadolibre", "ets
 const COUNTRIES = [...new Set(PLATFORM_NAMES.flatMap((name) => PLATFORMS[name].countries || []))];
 
 const DEFAULT_TARGET_COUNT = 20;
-const MAX_TARGET_COUNT = 200;
+const { MAX_TARGET_COUNT } = require("./collect-limits");
 const MAX_QUERY_LENGTH = 200;
 
 const COMMON_NOTE = "支持 taobao（含天猫）、1688、ozon、shopee、mercadolibre（美客多）、etsy、walmart（美国站）、lazada，以及各国零售平台（见 platform 参数）；Amazon 和 TikTok Shop 请用各自的专用工具。只返回用户浏览器当前可见的内容，遇到登录或人机验证时会暂停，并在浏览器里提示用户手动处理（最多约 4 分钟），完成后自动继续；如果返回 LOGIN_REQUIRED 或 VERIFICATION_REQUIRED，请让用户在已打开的标签页完成后再重试。";
@@ -60,7 +60,7 @@ const TOOL_KINDS = {
 const COMMERCE_TOOLS = [
   {
     name: "ecommerce_search",
-    description: `在指定电商平台搜索商品，返回标题、价格、销量、店铺和商品链接。etsy 只返回搜索首页（约 60 条），并标明是否广告；walmart 会自动翻页，并返回近期购买热度和是否广告；各国零售平台只返回搜索首页。${COMMON_NOTE}`,
+    description: `在指定电商平台搜索商品，返回标题、价格、销量、店铺和商品链接。etsy 会自动翻页，并标明是否广告；walmart 会自动翻页，并返回近期购买热度和是否广告；taobao 和 1688 会自动翻页，用 sponsored 标明推广商品（占比可能很高，分析热度时注意区分）；mercadolibre 会自动翻页；各国零售平台在页面有“下一页”链接时翻页，否则只返回首页。${COMMON_NOTE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -74,7 +74,7 @@ const COMMERCE_TOOLS = [
           enum: COUNTRIES,
           description: `站点国家，仅 shopee、lazada、mercadolibre、falabella、ozon 可用。shopee: ${PLATFORMS.shopee.countries.join("、")}，默认 SG；lazada: ${PLATFORMS.lazada.countries.join("、")}，默认 SG；mercadolibre: ${PLATFORMS.mercadolibre.countries.join("、")}，默认 MX；falabella: ${PLATFORMS.falabella.countries.join("、")}，默认 CL；ozon 只有 RU。`
         },
-        targetCount: targetCountProperty("期望返回的商品数量，默认 20，最多 200"),
+        targetCount: targetCountProperty("期望返回的商品数量，默认 20，最多 1000"),
         save_dir: saveDirProperty
       },
       required: ["platform", "query"],
@@ -99,7 +99,7 @@ const COMMERCE_TOOLS = [
       properties: {
         platform: platformProperty,
         product_url: productUrlProperty,
-        targetCount: targetCountProperty("期望返回的评价数量，默认 20，最多 200"),
+        targetCount: targetCountProperty("期望返回的评价数量，默认 20，最多 1000"),
         save_dir: saveDirProperty
       },
       required: ["platform", "product_url"],
