@@ -26,6 +26,7 @@ const { isHardActionResultFailure, normalizeActionResult } = require("./action-r
 const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest } = require("./commerce-tools");
 const { userActionMessage } = require("./user-action");
 const { WEBSITE_TOOLS, isWebsiteTool, toWebsiteRequest } = require("./website-tools");
+const { DISCOVERY_TOOLS, isDiscoveryTool, toDiscoveryRequest } = require("./discovery-tools");
 const { COMMUNITY_TOOLS, isCommunityTool, toCommunityRequest } = require("./community-tools");
 
 const SERVICE_BASE_URL = "http://127.0.0.1:18793";
@@ -53,7 +54,8 @@ const SUPPORTED_TOOL_NAMES = new Set([
   "amazon_reviews",
   ...COMMERCE_TOOLS.map((tool) => tool.name),
   ...COMMUNITY_TOOLS.map((tool) => tool.name),
-  ...WEBSITE_TOOLS.map((tool) => tool.name)
+  ...WEBSITE_TOOLS.map((tool) => tool.name),
+  ...DISCOVERY_TOOLS.map((tool) => tool.name)
 ]);
 
 const CLIENT_VERSION = packageJson.version;
@@ -386,16 +388,18 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "amazon_search",
-        description: "在 Amazon 上搜索关键词，自动采集多页商品信息（支持自动翻页）。marketplace 可选，未传时默认 US。",
+        description: "在 Amazon 上搜索关键词，自动采集多页商品信息（支持自动翻页）。传 seller_id 可查看某个卖家的全部商品，此时 query 可以不传。marketplace 可选，未传时默认 US。",
         inputSchema: {
           type: "object",
           properties: {
-            query: { type: "string", description: "搜索关键词 (例如: 'clothes')" },
+            query: { type: "string", description: "搜索关键词 (例如: 'clothes')；传了 seller_id 时可省略" },
+            seller_id: { type: "string", description: "可选的卖家编号，来自 amazon_product 返回的 sellerId" },
+            sort: { type: "string", enum: ["relevance", "price_low", "price_high", "reviews", "newest", "bestselling"], description: "可选排序，默认 relevance" },
             marketplace: { type: "string", description: "可选 Amazon 站点国家码，例如 US、IN；未传时默认 US", default: "US" },
             targetPages: { type: "number", description: "预期采集的页数，默认 5 (约100条)", default: 5 },
             save_dir: { type: "string", description: "可选的保存目录绝对路径" }
           },
-          required: ["query"]
+          required: []
         }
       },
       {
@@ -427,7 +431,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       ...COMMERCE_TOOLS,
       ...COMMUNITY_TOOLS,
-      ...WEBSITE_TOOLS
+      ...WEBSITE_TOOLS,
+      ...DISCOVERY_TOOLS
     ]
   };
 });
@@ -459,6 +464,7 @@ function toServiceRequest(toolName, args) {
   if (isCommerceTool(toolName)) return toCommerceRequest(toolName, args);
   if (isCommunityTool(toolName)) return toCommunityRequest(args);
   if (isWebsiteTool(toolName)) return toWebsiteRequest(args);
+  if (isDiscoveryTool(toolName)) return toDiscoveryRequest(args);
   return { action: toolName, params: applySocialSearchDefaults(toolName, args) };
 }
 

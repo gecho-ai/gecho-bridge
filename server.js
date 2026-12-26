@@ -25,6 +25,7 @@ const { getCommerceHomeUrl } = require("./commerce-tools");
 const { buildResultFileName } = require("./result-file-name");
 const { getCommunityHomeUrl } = require("./community-tools");
 const { getWebsiteHomeUrl } = require("./website-tools");
+const { getDiscoveryHomeUrl } = require("./discovery-tools");
 const { toUserAction, findUserAction } = require("./user-action");
 const { ScheduledTaskStore, getPublicScheduledTask } = require("./scheduled-task-store");
 const { ScheduledTaskScheduler } = require("./scheduled-task-scheduler");
@@ -456,7 +457,7 @@ function getBrowserToLaunch() {
 
 function getBrowserTargetUrl(action) {
   const normalizedAction = String(action || "").trim().toLowerCase();
-  const platformHomeUrl = getCommerceHomeUrl(normalizedAction) || getCommunityHomeUrl(normalizedAction) || getWebsiteHomeUrl(normalizedAction);
+  const platformHomeUrl = getCommerceHomeUrl(normalizedAction) || getCommunityHomeUrl(normalizedAction) || getWebsiteHomeUrl(normalizedAction) || getDiscoveryHomeUrl(normalizedAction);
   if (platformHomeUrl) return platformHomeUrl;
   if (normalizedAction.includes("tiktok") || normalizedAction === "search") {
     return "https://www.tiktok.com/";
