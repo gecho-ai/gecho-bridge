@@ -36,18 +36,33 @@ const PLATFORMS = {
     detail: { action: "trustpilot_company", fallback: 50, max: 200 },
     urlPattern: /^https:\/\/(?:[a-z]{2,3}(?:-[a-z]{2})?\.)?trustpilot\.com\/review\/[\w.%-]{2,253}(?:[/?#]|$)/i,
     urlHint: "url 必须是 trustpilot.com/review/公司域名 链接。"
+  },
+  instagram: {
+    home: "https://www.instagram.com/",
+    maxQueryLength: 200,
+    search: { action: "instagram_search", fallback: 12, max: 30 }
+  },
+  threads: {
+    home: "https://www.threads.com/",
+    maxQueryLength: 200,
+    search: { action: "threads_search", fallback: 25, max: 100 }
+  },
+  tumblr: {
+    home: "https://www.tumblr.com/",
+    maxQueryLength: 200,
+    search: { action: "tumblr_search", fallback: 25, max: 100 }
   }
 };
 const PLATFORM_NAMES = Object.keys(PLATFORMS);
 const ACTION_HOMES = new Map(PLATFORM_NAMES.flatMap((name) => {
   const { home, search, detail } = PLATFORMS[name];
-  return [[search.action, home], [detail.action, home]];
+  return [[search.action, home], ...(detail ? [[detail.action, home]] : [])];
 }));
 
 const COMMUNITY_TOOLS = [
   {
     name: "community_collect",
-    description: "采集海外社区内容，用于了解真实需求。platform=reddit：传 query 搜索帖子（标题、社区、得分、评论数），传 url 获取单帖正文和评论。platform=pinterest：传 query 搜索 Pin（标题、店铺、价格、图片，已排除付费推广），传 url 获取单个 Pin 的详情（描述、价格、评分、点赞数、外链）。platform=youtube：传 query 搜索普通视频（标题、频道、播放量、时长），传 url 获取视频信息和一级评论；Shorts 请用 youtube_shorts_search。platform=trustpilot：传 query 搜索品牌或店铺（评分、评价数），传 url 获取公司评分分布和近期买家评价，适合分析竞品差评。query 和 url 必须且只能传一个。只读取用户浏览器当前可见的内容，遇到登录或人机验证时会暂停，并在浏览器里提示用户手动处理（最多约 4 分钟），完成后自动继续；如果返回 LOGIN_REQUIRED 或 VERIFICATION_REQUIRED，请让用户在已打开的标签页完成后再重试。",
+    description: "采集海外社区内容，用于了解真实需求。platform=reddit：传 query 搜索帖子（标题、社区、得分、评论数），传 url 获取单帖正文和评论。platform=pinterest：传 query 搜索 Pin（标题、店铺、价格、图片，已排除付费推广），传 url 获取单个 Pin 的详情（描述、价格、评分、点赞数、外链）。platform=youtube：传 query 搜索普通视频（标题、频道、播放量、时长），传 url 获取视频信息和一级评论；Shorts 请用 youtube_shorts_search。platform=trustpilot：传 query 搜索品牌或店铺（评分、评价数），传 url 获取公司评分分布和近期买家评价，适合分析竞品差评。platform=instagram：只支持传 query 搜索帖子（正文、点赞数、发布时间、页面显示的前几条评论），需要用户已登录，会逐个点开帖子，每条约 4 秒。platform=threads 或 tumblr：只支持传 query 搜索帖子（正文、点赞、评论、转发数）；threads 未登录时只能看到几条，会请用户登录。query 和 url 必须且只能传一个。只读取用户浏览器当前可见的内容，遇到登录或人机验证时会暂停，并在浏览器里提示用户手动处理（最多约 4 分钟），完成后自动继续；如果返回 LOGIN_REQUIRED 或 VERIFICATION_REQUIRED，请让用户在已打开的标签页完成后再重试。",
     inputSchema: {
       type: "object",
       properties: {
@@ -57,7 +72,7 @@ const COMMUNITY_TOOLS = [
         subreddit: { type: "string", description: "仅 reddit 搜索可用：只在指定社区内搜索 (例如: 'BuyItForLife')" },
         sort: { type: "string", enum: SORTS, description: "仅 reddit 搜索可用：排序方式，默认 relevance" },
         time_range: { type: "string", enum: TIME_RANGES, description: "仅 reddit 搜索可用：发帖时间范围，默认 all" },
-        targetCount: { type: "integer", minimum: 1, maximum: MAX_TARGET_COUNT, description: "搜索时为结果数（默认 25，最多 200，trustpilot 最多 100）；reddit 单帖和 youtube 单个视频时为评论数（默认 50，最多 500）；trustpilot 公司页时为评价数（默认 50，最多 200）；pinterest 单个 Pin 不需要传" },
+        targetCount: { type: "integer", minimum: 1, maximum: MAX_TARGET_COUNT, description: "搜索时为结果数（默认 25，最多 200，trustpilot、threads、tumblr 最多 100，instagram 默认 12、最多 30）；reddit 单帖和 youtube 单个视频时为评论数（默认 50，最多 500）；trustpilot 公司页时为评价数（默认 50，最多 200）；pinterest 单个 Pin 不需要传" },
         save_dir: { type: "string", description: "可选的保存目录绝对路径" }
       },
       required: ["platform"],
@@ -107,6 +122,7 @@ function toCommunityRequest(args) {
     throw new Error(`${filterNames.join("、")} 只能用于 reddit 搜索。`);
   }
   if (query.length > config.maxQueryLength) throw new Error(`query 不能超过 ${config.maxQueryLength} 个字符。`);
+  if (url && !config.detail) throw new Error(`${platform} 只支持 query 搜索。`);
   if (url && !config.urlPattern.test(url)) throw new Error(config.urlHint);
 
   const target = query ? config.search : config.detail;

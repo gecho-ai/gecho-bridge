@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest, getCommerceHomeUrl } = require("../commerce-tools");
+const { RETAIL_NAMES, REVIEW_NAMES } = require("../retail-platforms");
 const { COMMUNITY_TOOLS } = require("../community-tools");
 
 const mcpClientSource = fs.readFileSync(path.join(__dirname, "..", "mcp-client.js"), "utf8");
@@ -11,7 +12,7 @@ test("commerce platforms are a parameter of three tools", () => {
   assert.deepEqual(COMMERCE_TOOLS.map((tool) => tool.name), ["ecommerce_search", "ecommerce_product", "ecommerce_reviews"]);
   for (const { name, inputSchema } of COMMERCE_TOOLS) {
     assert.ok(isCommerceTool(name));
-    assert.deepEqual(inputSchema.properties.platform.enum, ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy", "walmart"]);
+    assert.deepEqual(inputSchema.properties.platform.enum, ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy", "walmart", "lazada", ...RETAIL_NAMES]);
     assert.ok(inputSchema.required.includes("platform"));
   }
   assert.equal(isCommerceTool("amazon_search"), false);
@@ -62,6 +63,14 @@ test("Walmart uses the shared commerce tools", () => {
   assert.equal(getCommerceHomeUrl("walmart_search"), "https://www.walmart.com/");
 });
 
+test("Lazada accepts its own countries only", () => {
+  assert.deepEqual(toCommerceRequest("ecommerce_search", { platform: "lazada", query: "blender", country: "th" }), {
+    action: "lazada_search", params: { query: "blender", country: "TH", targetCount: 20 }
+  });
+  assert.throws(() => toCommerceRequest("ecommerce_search", { platform: "lazada", query: "blender", country: "TW" }), /country/);
+  assert.equal(getCommerceHomeUrl("lazada_product"), "https://www.lazada.sg/");
+});
+
 test("invalid arguments are rejected before a browser is opened", () => {
   const search = (args) => () => toCommerceRequest("ecommerce_search", { platform: "shopee", query: "cup", ...args });
   assert.throws(search({ platform: "amazon" }), /platform/);
@@ -79,4 +88,19 @@ test("browser launch targets the requested platform", () => {
   assert.equal(getCommerceHomeUrl("1688_search"), "https://www.1688.com/");
   assert.equal(getCommerceHomeUrl("mercadolibre_reviews"), "https://www.mercadolibre.com.mx/");
   for (const action of ["amazon_search", "tiktok_product", "x_search", "", undefined]) assert.equal(getCommerceHomeUrl(action), "");
+});
+
+test("retail platforms map to extension actions and reject what they cannot do", () => {
+  assert.equal(RETAIL_NAMES.length, 21);
+  for (const platform of RETAIL_NAMES) {
+    assert.equal(toCommerceRequest("ecommerce_search", { platform, query: "blender" }).action, `${platform}_search`);
+    assert.match(getCommerceHomeUrl(`${platform}_search`), /^https:\/\//);
+    const reviews = () => toCommerceRequest("ecommerce_reviews", { platform, product_url: "https://example.com/p" });
+    if (REVIEW_NAMES.includes(platform)) assert.equal(reviews().action, `${platform}_reviews`);
+    else assert.throws(reviews, /暂不支持采集评价/);
+  }
+  assert.throws(() => toCommerceRequest("ecommerce_product", { platform: "flipkart", product_url: "https://www.flipkart.com/x" }), /只支持搜索/);
+  assert.equal(toCommerceRequest("ecommerce_search", { platform: "falabella", query: "licuadora", country: "pe" }).params.country, "PE");
+  assert.throws(() => toCommerceRequest("ecommerce_search", { platform: "falabella", query: "licuadora", country: "MX" }), /country/);
+  assert.throws(() => toCommerceRequest("ecommerce_search", { platform: "otto", query: "mixer", country: "DE" }), /country/);
 });

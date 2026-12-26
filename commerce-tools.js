@@ -1,6 +1,8 @@
 // 电商平台采集工具：平台是参数，不为每个平台单独注册工具（控制工具总数）。
 // 扩展侧的动作名仍是 `${platform}_${kind}`，这里负责工具定义、参数校验和映射。
 
+const { RETAIL_PLATFORMS, RETAIL_NAMES, REVIEW_NAMES, SEARCH_ONLY_NAMES, RETAIL_GUIDE, assertRetailKind } = require("./retail-platforms");
+
 const PLATFORMS = {
   taobao: { label: "淘宝/天猫", home: "https://www.taobao.com/" },
   1688: { label: "1688", home: "https://www.1688.com/" },
@@ -16,22 +18,28 @@ const PLATFORMS = {
     countries: ["MX", "BR", "AR", "CO", "CL", "PE", "UY"]
   },
   etsy: { label: "Etsy", home: "https://www.etsy.com/" },
-  walmart: { label: "Walmart", home: "https://www.walmart.com/" }
+  walmart: { label: "Walmart", home: "https://www.walmart.com/" },
+  lazada: {
+    label: "Lazada",
+    home: "https://www.lazada.sg/",
+    countries: ["SG", "MY", "PH", "TH", "ID", "VN"]
+  },
+  ...RETAIL_PLATFORMS
 };
 // 1688 是整数形式的键，Object.keys 会把它排到最前；这里固定展示顺序。
-const PLATFORM_NAMES = ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy", "walmart"];
+const PLATFORM_NAMES = ["taobao", "1688", "ozon", "shopee", "mercadolibre", "etsy", "walmart", "lazada", ...RETAIL_NAMES];
 const COUNTRIES = [...new Set(PLATFORM_NAMES.flatMap((name) => PLATFORMS[name].countries || []))];
 
 const DEFAULT_TARGET_COUNT = 20;
 const MAX_TARGET_COUNT = 200;
 const MAX_QUERY_LENGTH = 200;
 
-const COMMON_NOTE = "支持 taobao（含天猫）、1688、ozon、shopee、mercadolibre（美客多）、etsy、walmart（美国站）；Amazon 和 TikTok Shop 请用各自的专用工具。只返回用户浏览器当前可见的内容，遇到登录或人机验证时会暂停，并在浏览器里提示用户手动处理（最多约 4 分钟），完成后自动继续；如果返回 LOGIN_REQUIRED 或 VERIFICATION_REQUIRED，请让用户在已打开的标签页完成后再重试。";
+const COMMON_NOTE = "支持 taobao（含天猫）、1688、ozon、shopee、mercadolibre（美客多）、etsy、walmart（美国站）、lazada，以及各国零售平台（见 platform 参数）；Amazon 和 TikTok Shop 请用各自的专用工具。只返回用户浏览器当前可见的内容，遇到登录或人机验证时会暂停，并在浏览器里提示用户手动处理（最多约 4 分钟），完成后自动继续；如果返回 LOGIN_REQUIRED 或 VERIFICATION_REQUIRED，请让用户在已打开的标签页完成后再重试。";
 
 const platformProperty = {
   type: "string",
   enum: PLATFORM_NAMES,
-  description: "电商平台。天猫商品使用 taobao。"
+  description: `电商平台。天猫商品使用 taobao。各国零售平台：${RETAIL_GUIDE}。`
 };
 const productUrlProperty = {
   type: "string",
@@ -52,7 +60,7 @@ const TOOL_KINDS = {
 const COMMERCE_TOOLS = [
   {
     name: "ecommerce_search",
-    description: `在指定电商平台搜索商品，返回标题、价格、销量、店铺和商品链接。etsy 只返回搜索首页（约 60 条），并标明是否广告；walmart 会自动翻页，并返回近期购买热度和是否广告。${COMMON_NOTE}`,
+    description: `在指定电商平台搜索商品，返回标题、价格、销量、店铺和商品链接。etsy 只返回搜索首页（约 60 条），并标明是否广告；walmart 会自动翻页，并返回近期购买热度和是否广告；各国零售平台只返回搜索首页。${COMMON_NOTE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -64,7 +72,7 @@ const COMMERCE_TOOLS = [
         country: {
           type: "string",
           enum: COUNTRIES,
-          description: `站点国家，仅 shopee、mercadolibre、ozon 可用。shopee: ${PLATFORMS.shopee.countries.join("、")}，默认 SG；mercadolibre: ${PLATFORMS.mercadolibre.countries.join("、")}，默认 MX；ozon 只有 RU。`
+          description: `站点国家，仅 shopee、lazada、mercadolibre、falabella、ozon 可用。shopee: ${PLATFORMS.shopee.countries.join("、")}，默认 SG；lazada: ${PLATFORMS.lazada.countries.join("、")}，默认 SG；mercadolibre: ${PLATFORMS.mercadolibre.countries.join("、")}，默认 MX；falabella: ${PLATFORMS.falabella.countries.join("、")}，默认 CL；ozon 只有 RU。`
         },
         targetCount: targetCountProperty("期望返回的商品数量，默认 20，最多 200"),
         save_dir: saveDirProperty
@@ -75,7 +83,7 @@ const COMMERCE_TOOLS = [
   },
   {
     name: "ecommerce_product",
-    description: `获取指定电商平台的单个商品详情（价格、图片、规格、评分等，1688 另有起订量、阶梯价和供应商信息，etsy 另有近期购买热度和店铺销量，walmart 另有星级分布和评价主题）。${COMMON_NOTE}`,
+    description: `获取指定电商平台的单个商品详情（价格、图片、规格、评分等，1688 另有起订量、阶梯价和供应商信息，etsy 另有近期购买热度和店铺销量，walmart 另有星级分布和评价主题）。${SEARCH_ONLY_NAMES.join("、")} 只支持搜索。${COMMON_NOTE}`,
     inputSchema: {
       type: "object",
       properties: { platform: platformProperty, product_url: productUrlProperty, save_dir: saveDirProperty },
@@ -85,7 +93,7 @@ const COMMERCE_TOOLS = [
   },
   {
     name: "ecommerce_reviews",
-    description: `采集指定电商平台的商品评价（正文、评分、规格、图片）。${COMMON_NOTE}`,
+    description: `采集指定电商平台的商品评价（正文、评分、规格、图片）。各国零售平台中只有 ${REVIEW_NAMES.join("、")} 支持评价；rakuten 的 product_url 要传搜索或详情结果里的 reviewUrl。${COMMON_NOTE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -118,6 +126,8 @@ function toCommerceRequest(toolName, args) {
   if (!PLATFORM_NAMES.includes(platform)) {
     throw new Error(`platform 必须是 ${PLATFORM_NAMES.join("、")} 之一。`);
   }
+
+  assertRetailKind(platform, kind);
 
   const params = {};
   if (kind === "search") {

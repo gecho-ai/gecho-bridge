@@ -11,7 +11,7 @@ const pinterest = (args) => toCommunityRequest({ platform: "pinterest", ...args 
 
 test("community platforms are a parameter of one tool", () => {
   assert.deepEqual(COMMUNITY_TOOLS.map((tool) => tool.name), ["community_collect"]);
-  assert.deepEqual(COMMUNITY_TOOLS[0].inputSchema.properties.platform.enum, ["reddit", "pinterest", "youtube", "trustpilot"]);
+  assert.deepEqual(COMMUNITY_TOOLS[0].inputSchema.properties.platform.enum, ["reddit", "pinterest", "youtube", "trustpilot", "instagram", "threads", "tumblr"]);
   assert.ok(isCommunityTool("community_collect"));
   assert.equal(isCommunityTool("reddit_search"), false);
 });
@@ -49,6 +49,22 @@ test("YouTube arguments select the extension action", () => {
   assert.throws(() => youtube({ query: "a", sort: "top" }), /sort/);
   assert.throws(() => youtube({ query: "a".repeat(201) }), /query/);
   assert.throws(() => youtube({ url: VIDEO_URL, targetCount: 501 }), /targetCount/);
+});
+
+test("search-only platforms reject links", () => {
+  for (const platform of ["threads", "tumblr"]) {
+    assert.deepEqual(toCommunityRequest({ platform, query: "blender" }), { action: `${platform}_search`, params: { query: "blender", targetCount: 25 } });
+    assert.throws(() => toCommunityRequest({ platform, url: `https://www.${platform}.com/a` }), /query/);
+    assert.throws(() => toCommunityRequest({ platform, query: "a", targetCount: 101 }), /targetCount/);
+    assert.match(getCommunityHomeUrl(`${platform}_search`), /^https:/);
+  }
+});
+
+test("Instagram opens posts one by one, so it reads fewer", () => {
+  assert.deepEqual(toCommunityRequest({ platform: "instagram", query: "blender" }), { action: "instagram_search", params: { query: "blender", targetCount: 12 } });
+  assert.throws(() => toCommunityRequest({ platform: "instagram", query: "a", targetCount: 31 }), /targetCount/);
+  assert.throws(() => toCommunityRequest({ platform: "instagram", url: "https://www.instagram.com/p/a/" }), /query/);
+  assert.match(getCommunityHomeUrl("instagram_search"), /^https:/);
 });
 
 test("Trustpilot arguments select the extension action", () => {

@@ -22,7 +22,9 @@ const {
   normalizeActionResult
 } = require("./action-result");
 const { getCommerceHomeUrl } = require("./commerce-tools");
+const { buildResultFileName } = require("./result-file-name");
 const { getCommunityHomeUrl } = require("./community-tools");
+const { getWebsiteHomeUrl } = require("./website-tools");
 const { toUserAction, findUserAction } = require("./user-action");
 const { ScheduledTaskStore, getPublicScheduledTask } = require("./scheduled-task-store");
 const { ScheduledTaskScheduler } = require("./scheduled-task-scheduler");
@@ -454,7 +456,7 @@ function getBrowserToLaunch() {
 
 function getBrowserTargetUrl(action) {
   const normalizedAction = String(action || "").trim().toLowerCase();
-  const platformHomeUrl = getCommerceHomeUrl(normalizedAction) || getCommunityHomeUrl(normalizedAction);
+  const platformHomeUrl = getCommerceHomeUrl(normalizedAction) || getCommunityHomeUrl(normalizedAction) || getWebsiteHomeUrl(normalizedAction);
   if (platformHomeUrl) return platformHomeUrl;
   if (normalizedAction.includes("tiktok") || normalizedAction === "search") {
     return "https://www.tiktok.com/";
@@ -1170,6 +1172,10 @@ function parseJobIdAndAttemptFromRequestId(requestId) {
   const jobId = value.slice(0, idx);
   const attempt = Number(value.slice(idx + 2)) || 0;
   return { jobId, attempt };
+}
+
+function resultFileName(action, params) {
+  return buildResultFileName(action, params, toSafeFileName);
 }
 
 function getTargetSavePathFromJob(job) {
@@ -2355,15 +2361,10 @@ const server = http.createServer(async (req, res) => {
         // 预先计算保存路径，以便立刻返回给客户端
         let dataDir = payload.save_dir || process["env"].GECHO_DATA_DIR || JOBS_DIR;
         let anticipatedSavePath = "";
-        const fileNameSeed = params.uniqueId || params.query || params.product_url || params.url || action;
-        const safeName = toSafeFileName(fileNameSeed);
-        const prefix = (params.uniqueId || params.query || params.product_url || params.url)
-          ? `${toSafeFileName(action)}_`
-          : "";
         if (dataDir.toLowerCase().endsWith(".json") || dataDir.toLowerCase().endsWith(".csv")) {
           anticipatedSavePath = dataDir;
         } else {
-          anticipatedSavePath = path.join(dataDir, `${prefix}${safeName}_results.json`);
+          anticipatedSavePath = path.join(dataDir, resultFileName(action, params));
         }
 
         asyncJobs.set(jobId, {
@@ -2471,12 +2472,7 @@ const server = http.createServer(async (req, res) => {
             fixedPath = dataDir;
             dataDir = path.dirname(fixedPath);
           } else {
-            const fileNameSeed = params.uniqueId || params.query || params.product_url || params.url || action;
-            const safeName = toSafeFileName(fileNameSeed);
-            const prefix = (params.uniqueId || params.query || params.product_url || params.url)
-              ? `${toSafeFileName(action)}_`
-              : "";
-            fixedPath = path.join(dataDir, `${prefix}${safeName}_results.json`);
+            fixedPath = path.join(dataDir, resultFileName(action, params));
           }
   
           if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });

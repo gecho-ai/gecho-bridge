@@ -25,6 +25,7 @@ const { getDefaultDataDir } = require("./data-dir");
 const { isHardActionResultFailure, normalizeActionResult } = require("./action-result");
 const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest } = require("./commerce-tools");
 const { userActionMessage } = require("./user-action");
+const { WEBSITE_TOOLS, isWebsiteTool, toWebsiteRequest } = require("./website-tools");
 const { COMMUNITY_TOOLS, isCommunityTool, toCommunityRequest } = require("./community-tools");
 
 const SERVICE_BASE_URL = "http://127.0.0.1:18793";
@@ -51,7 +52,8 @@ const SUPPORTED_TOOL_NAMES = new Set([
   "amazon_product",
   "amazon_reviews",
   ...COMMERCE_TOOLS.map((tool) => tool.name),
-  ...COMMUNITY_TOOLS.map((tool) => tool.name)
+  ...COMMUNITY_TOOLS.map((tool) => tool.name),
+  ...WEBSITE_TOOLS.map((tool) => tool.name)
 ]);
 
 const CLIENT_VERSION = packageJson.version;
@@ -424,7 +426,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         }
       },
       ...COMMERCE_TOOLS,
-      ...COMMUNITY_TOOLS
+      ...COMMUNITY_TOOLS,
+      ...WEBSITE_TOOLS
     ]
   };
 });
@@ -455,6 +458,7 @@ function applySocialSearchDefaults(toolName, args) {
 function toServiceRequest(toolName, args) {
   if (isCommerceTool(toolName)) return toCommerceRequest(toolName, args);
   if (isCommunityTool(toolName)) return toCommunityRequest(args);
+  if (isWebsiteTool(toolName)) return toWebsiteRequest(args);
   return { action: toolName, params: applySocialSearchDefaults(toolName, args) };
 }
 
