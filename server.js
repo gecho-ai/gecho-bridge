@@ -23,6 +23,7 @@ const {
 } = require("./action-result");
 const { getCommerceHomeUrl } = require("./commerce-tools");
 const { buildResultFileName } = require("./result-file-name");
+const { saveResultHistory } = require("./result-history");
 const { getCommunityHomeUrl } = require("./community-tools");
 const { getWebsiteHomeUrl } = require("./website-tools");
 const { getDiscoveryHomeUrl } = require("./discovery-tools");
@@ -1199,6 +1200,16 @@ function resultFileName(action, params) {
   return buildResultFileName(action, params, toSafeFileName);
 }
 
+/** 历史只是附加记录，写入失败不影响本次结果。 */
+async function keepHistory(action, params, { data, meta }) {
+  try {
+    return await saveResultHistory({ dataDir: JOBS_DIR, fileName: resultFileName(action, params), action, params, data, meta });
+  } catch (error) {
+    traceBridgeEvent("history_write_failed", { action, error: error.message });
+    return "";
+  }
+}
+
 function getTargetSavePathFromJob(job) {
   if (!job || typeof job !== "object") return "";
   if (job.anticipatedSavePath) return String(job.anticipatedSavePath);
@@ -1223,7 +1234,7 @@ function finalizeAsyncJobResult(jobId, result, attempt = 0) {
   const resultMetadata = getActionResultMetadata(actionResult);
   const hardFailure = isHardActionResultFailure(actionResult);
 
-  const completeWith = (savePath = "", saveWarning = "") => {
+  const completeWith = (savePath = "", saveWarning = "", historyPath = "") => {
     if (hardFailure) {
       const error = actionResult.errorMessage || actionResult.errorCode || "Plugin action failed";
       updateJob(jobId, {
@@ -1243,6 +1254,7 @@ function finalizeAsyncJobResult(jobId, result, attempt = 0) {
         data: resultData,
         savePath,
         saveWarning,
+        historyPath,
         completedAt: Date.now(),
         ...resultMetadata
       });
@@ -1270,12 +1282,13 @@ function finalizeAsyncJobResult(jobId, result, attempt = 0) {
     const fixedPath = getTargetSavePathFromJob(job);
     enqueueWrite(
       async () => {
+        const historyPath = await keepHistory(String(job.action || "result"), job.params || { query: job.query }, actionResult);
         try {
           await fs.promises.mkdir(path.dirname(fixedPath), { recursive: true });
           await fs.promises.writeFile(fixedPath, JSON.stringify(resultData, null, 2), "utf8");
-          completeWith(fixedPath, "");
+          completeWith(fixedPath, "", historyPath);
         } catch (e) {
-          completeWith("", e.message || "failed_to_write_result_file");
+          completeWith("", e.message || "failed_to_write_result_file", historyPath);
         }
       },
       `write_result_file:${jobId}`
@@ -1585,6 +1598,7 @@ async function runBatchItem(jobId, index, { action, params }, slot) {
       params: { ...params, windowSlot: slot, collectLimitMs: JOB_COLLECT_LIMIT_MS },
       limitMs: JOB_COLLECT_LIMIT_MS + RESULT_GRACE_MS
     }));
+    if (!isHardActionResultFailure(result)) await keepHistory(action, params, result);
     return toBatchItemResult(result);
   } finally {
     releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "batch_item_finished");
@@ -2490,6 +2504,7 @@ const server = http.createServer(async (req, res) => {
           stage: "queued",
           action,
           query: params.query || "",
+          params,
           startTime: Date.now(),
           createdAt: Date.now(),
           retryCount: 0,
@@ -2557,7 +2572,9 @@ const server = http.createServer(async (req, res) => {
         // 持久化存储
         let savePath = "";
         let saveWarning = "";
-        if (Array.isArray(resultData) && resultData.length > 0) {
+        // 失败时返回的错误说明不写文件，否则会覆盖上一次采到的数据。
+        const historyPath = hardFailure ? "" : await keepHistory(action, params, actionResult);
+        if (!hardFailure && Array.isArray(resultData) && resultData.length > 0) {
           let dataDir = payload.save_dir || process["env"].GECHO_DATA_DIR || JOBS_DIR;
           let fixedPath;
           if (dataDir.toLowerCase().endsWith(".json") || dataDir.toLowerCase().endsWith(".csv")) {
@@ -2582,7 +2599,8 @@ const server = http.createServer(async (req, res) => {
           data: resultData,
           ...resultMetadata,
           savePath,
-          saveWarning
+          saveWarning,
+          historyPath
         };
         if (hardFailure) {
           response.error = actionResult.errorMessage || actionResult.errorCode || businessError || "Bridge action failed";

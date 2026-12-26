@@ -165,6 +165,14 @@ test("a batch runs through the service to the extension and saves every target",
   assert.deepEqual([...new Set(commands.map(({ params }) => params.windowSlot))].sort(), [0, 1]);
   assert.equal(commands[0].params.collectLimitMs, 25 * 60_000);
   assert.equal(JSON.parse(fs.readFileSync(started.savePath, "utf8")).length, 3);
+  assert.equal(fs.readdirSync(path.join(dataDir, "history")).length, 3);
   assert.deepEqual(await request("/collect-stats"), { tasks: 3 });
+
+  // 同一目标再采一次，历史里多一份，结果文件仍是最新一次。
+  const single = () => request("/action", { action: "tiktok_video", url: "a" });
+  const [first, second] = [await single(), await single()];
+  assert.equal(first.savePath, second.savePath);
+  assert.notEqual(first.historyPath, second.historyPath);
+  assert.equal(fs.readdirSync(path.dirname(second.historyPath)).length, 3);
   assert.match(fs.readFileSync(path.join(dataDir, "bridge_events.jsonl"), "utf8"), /batch_finished/);
 });

@@ -274,6 +274,10 @@ To better manage data assets, the large amount of scraped results needs to be sa
 2. **Global level**: Configure the environment variable `GECHO_DATA_DIR` to specify the default data save directory.
 3. **Default fallback**: If not specified, data is saved to Gecho's stable per-user application data directory, independent of the npm/npx cache directory.
 
+The result file keeps only the latest data for a target. Every collection is also saved to `history/<target>/<time>.json` in the data directory, with its parameters, context (`meta.context`) and data, so runs can be compared. These files are never cleaned up automatically.
+
+Every record has `collectedAt` and `platform`. When the publish time is known, it also has `publishedAt`, and `publishedAtEvidence` gives its source (`exact` from the platform, `relative` derived from text such as "3 weeks ago", `id` derived from the video or post ID) and precision.
+
 *(Note: All saved filenames are automatically sanitized to avoid write failures caused by invalid characters.)*
 
 ---

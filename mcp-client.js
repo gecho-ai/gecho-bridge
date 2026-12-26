@@ -448,6 +448,9 @@ const argumentNames = (toolName) => Object.keys(listTools().tools.find(({ name }
 
 const SOCIAL_SEARCH_TOOLS = new Set(["youtube_shorts_search", "facebook_reels_search"]);
 
+/** 历次采集在同一个目录，需要对比变化时可以读取。 */
+const historyLine = (historyPath) => historyPath ? `🕘 本次与历次采集记录: ${path.dirname(historyPath)}\n` : "";
+
 // JSON Schema 的 default 只是注解，宿主不保证回填；这里在转发前显式补齐默认，
 // 使省略参数的调用与工具 schema 声明的行为一致。旧调用只传 targetCount 时保持
 // ranked 契约不变。
@@ -608,7 +611,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       const savePath = statusResponse.savePath || "";
-      const saveLine = savePath ? `📂 数据已存: ${savePath}\n\n` : "";
+      const saveLine = savePath ? `📂 数据已存: ${savePath}\n${historyLine(statusResponse.historyPath)}\n` : "";
       const statusMetaLine = statusResult.meta
         ? `📊 采集状态: ${statusResult.meta.status || "unknown"}${statusResult.meta.reason ? ` (${statusResult.meta.reason})` : ""}\n${partialHint(statusResult.meta)}`
         : "";
@@ -807,7 +810,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       const savePath = serviceResponse.savePath || "";
       const saveLine = savePath
-        ? `📂 数据已存: ${savePath}\n\n`
+        ? `📂 数据已存: ${savePath}\n${historyLine(serviceResponse.historyPath)}\n`
         : "";
       
       if (toolName === "tiktok_video" && result.length > 0) {
