@@ -1,6 +1,6 @@
 {
   "name": "gecho",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Gecho：在 Agent 对话里用你自己的浏览器采集 TikTok、X、YouTube Shorts、Amazon 等平台的数据，自带工作台和本机 Bridge。",
   "author": {
     "name": "Gecho AI"
@@ -9,11 +9,12 @@
   "repository": "https://github.com/gecho-ai/gecho-bridge.git",
   "license": "MIT",
   "keywords": ["gecho", "tiktok", "browser", "mcp-app"],
-  "mcpServers": "./.mcp.json",
+  "skills": "./skills/",
+  "mcpServers": "./codex.mcp.json",
   "interface": {
     "displayName": "Gecho",
     "shortDescription": "用你的浏览器采集各平台数据",
-    "longDescription": "在你已登录的浏览器里采集 TikTok、X、YouTube Shorts、Facebook Reels、Amazon 等平台的数据，TikTok 搜索和洞察可以在对话内的工作台中查看。插件自带本机 Bridge 并自动启动，你只需要安装 Gecho Chrome 扩展。",
+    "longDescription": "在你已登录的浏览器里采集 TikTok、X、YouTube Shorts、Facebook Reels、Amazon 等平台的数据，结果可以在对话内的工作台中查看、对比和勾选。插件自带本机 Bridge 并自动启动，你只需要安装 Gecho Chrome 扩展。",
     "developerName": "Gecho AI",
     "category": "Research",
     "capabilities": ["Read", "Write"],

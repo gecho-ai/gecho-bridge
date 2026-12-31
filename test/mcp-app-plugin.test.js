@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -6,7 +7,8 @@ const { test } = require("node:test");
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
 
-const { toolNames } = require("../src/tools/definitions");
+const { buildClaudeDesktop } = require("../scripts/build-claude-desktop");
+const { listTools, toolNames } = require("../src/tools/definitions");
 
 const root = path.resolve(__dirname, "..");
 const read = (...parts) => fs.readFileSync(path.join(root, ...parts), "utf8");
@@ -24,11 +26,52 @@ test("marketplace points at an existing Codex plugin", () => {
 
 test("plugin MCP config launches the bundled server in stdio mode", () => {
   const manifest = readJson("plugins", "gecho", ".codex-plugin", "plugin.json");
-  assert.equal(manifest.mcpServers, "./.mcp.json");
-  const server = readJson("plugins", "gecho", ".mcp.json").mcpServers.gecho;
+  assert.equal(manifest.mcpServers, "./codex.mcp.json");
+  assert.ok(!fs.existsSync(path.join(pluginDir, ".mcp.json")), "Claude Code would also load it, with a path it cannot resolve");
+  const server = readJson("plugins", "gecho", "codex.mcp.json").mcpServers.gecho;
   assert.equal(server.command, "node");
   assert.deepEqual(server.args, ["./server/mcp-app.cjs", "--stdio"]);
   assert.ok(fs.existsSync(path.join(pluginDir, server.args[0])));
+});
+
+test("Claude Code installs the same plugin directory", () => {
+  const entry = readJson(".claude-plugin", "marketplace.json").plugins.find((plugin) => plugin.name === "gecho");
+  assert.equal(path.join(root, entry.source), pluginDir);
+  const server = readJson("plugins", "gecho", ".claude-plugin", "plugin.json").mcpServers.gecho;
+  assert.equal(server.command, "node");
+  assert.ok(fs.existsSync(server.args[0].replace("${CLAUDE_PLUGIN_ROOT}", pluginDir)));
+});
+
+test("every host package has the same version", () => {
+  const versions = [["gecho", ".codex-plugin", "plugin.json"], ["gecho", ".claude-plugin", "plugin.json"], ["claude-desktop", "manifest.json"], ["dsh-gecho", "package.json"]]
+    .map((file) => readJson("plugins", ...file).version);
+  assert.equal(new Set(versions).size, 1, versions.join(", "));
+});
+
+test("the shared skill only names tools the model can call", () => {
+  const skill = read("plugins", "gecho", "skills", "gecho", "SKILL.md");
+  const modelTools = listTools({ pages: false }).map(({ name }) => name);
+  const named = [...skill.matchAll(/`([a-z0-9]+(?:_[a-z0-9]+)+)`/g)].map((match) => match[1]);
+  assert.ok(named.length > 15);
+  for (const name of named) assert.ok(modelTools.includes(name), name);
+});
+
+test("the Claude Desktop package runs after being unpacked", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gecho-mcpb-test-"));
+  const client = new Client({ name: "claude-ai", version: "0.0.0" });
+  try {
+    execFileSync("unzip", ["-q", buildClaudeDesktop(dir), "-d", path.join(dir, "app")]);
+    const { server } = JSON.parse(fs.readFileSync(path.join(dir, "app", "manifest.json"), "utf8"));
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: server.mcp_config.args.map((value) => value.replace("${__dirname}", path.join(dir, "app"))),
+      env: { ...process.env, GECHO_BRIDGE_URL: "http://127.0.0.1:9" },
+    }));
+    assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), toolNames);
+  } finally {
+    await client.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("committed plugin bundle is up to date with the workbench page", () => {

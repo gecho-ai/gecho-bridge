@@ -192,7 +192,12 @@ In MCP clients that support manual configuration, open the corresponding `mcp.js
 ```
 
 ### Option 4: One-Click Setup in Claude Code
-You can quickly add the service to Claude Code with the following command:
+We recommend the plugin. It includes the Bridge and usage instructions, so no npm package is needed (requires Claude Code 2.1.275 or later):
+```text
+/plugin install gecho --marketplace gecho-ai/gecho-bridge
+```
+
+You can also add only the MCP server:
 ```bash
 claude mcp add gecho-bridge -- npx -y @gecho-ai/gecho-bridge@latest
 ```

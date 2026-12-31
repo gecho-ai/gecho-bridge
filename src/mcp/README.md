@@ -6,7 +6,7 @@
 宿主（Claude / Codex / DSH / OpenClaw …）
   │ stdio
   ▼
-mcp-client.js ─ src/mcp（协议与调用）─ src/tools（工具定义、页面数据）─ src/ui/workbench.html（页面）
+mcp-client.js ─ src/mcp（协议与调用）─ src/tools（工具定义）─ src/results（结果读取与对比）─ src/ui/workbench.html（页面）
   │ 本机 HTTP :18793
   ▼
 server.js（Bridge 服务）── WebSocket :18792 ──→ Chrome 扩展 ──→ 平台页面
@@ -21,9 +21,22 @@ server.js（Bridge 服务）── WebSocket :18792 ──→ Chrome 扩展 ─�
 
 ## 页面
 
-挂了工作台的工具：`open_gecho`、`gecho_login`、`tiktok_search`、`tiktok_insight`。`gecho_auth_status` 只给页面用，用来等待登录完成。
+挂了工作台的工具：`open_gecho`、`gecho_login`、`tiktok_insight`，以及所有返回一组条目的采集工具（`definitions.js` 的 `LIST_TOOLS`），它们共用一个结果页。`gecho_auth_status` 和 `save_selection` 只给页面用。
+
+用户在页面勾选后点“分析所选”：页面用 `save_selection` 保存，再用 `ui/message` 把编号发进对话。宿主不支持发消息时，提示用户自己说一句，Agent 用 `selectionId=latest` 读取。
 
 Claude Code 不显示页面，并且会用 `structuredContent` 代替文字，因此只返回文字；其他宿主同时返回两份。宿主声明支持 `io.modelcontextprotocol/ui` 时始终返回页面数据。
+
+## 采集结果
+
+Bridge 把每次采集存到数据目录的 `history/<目标>/<时间>.json`。`src/results` 直接读取这些文件，不另建索引，旧记录也能用：
+
+- `store.js`：编号、查找、上一次采集、勾选。编号由文件的相对位置算出；工具只接受编号，不接受路径。
+- `entities.js`：把各平台字段统一成内容、商品、账号、评论。没有采到的数量是 `null`，不是 0。
+- `compare.js`：按平台编号对应两次采集；任何一次没有采到的数值不算变化。
+- `tools.js`：`get_result`、`list_results`、`compare_results`、`save_selection`。
+
+列表采集的文字结果每条一行，并附上编号，其余字段用 `get_result` 的 `fields` 读取。没有编号、带评论正文或字段无法识别时，仍返回完整 JSON。
 
 ## 登录
 
@@ -50,15 +63,25 @@ MCP 服务先响应宿主，再在后台启动 Bridge。启动失败不会让 MC
 
 ## 插件
 
+| 宿主 | 目录 | 安装 |
+|---|---|---|
+| Claude Code | `plugins/gecho`（`.claude-plugin/`） | `/plugin install gecho --marketplace gecho-ai/gecho-bridge` |
+| Codex | `plugins/gecho`（`.codex-plugin/`、`codex.mcp.json`） | `codex plugin marketplace add gecho-ai/gecho-bridge`，再 `codex plugin add gecho@gecho-bridge` |
+| Claude Desktop | `plugins/claude-desktop` | 双击 `.mcpb` 安装包 |
+| DeepSeek Harness | `plugins/dsh-gecho` | 见该目录的 README |
+
 ```sh
 npm run build:mcp-app-plugin   # 改过 MCP 服务、Bridge 或页面后重新生成，产物需要提交
-codex plugin marketplace add /path/to/gecho-bridge   # 本地；GitHub 用 owner/repo@ref
-codex plugin add gecho@gecho-bridge
+npm run build:claude-desktop   # 同时生成 release/gecho-claude-desktop-<版本>.mcpb，不提交
 ```
+
+本地测试时，把 `gecho-ai/gecho-bridge` 换成仓库的绝对路径。发布新版本时，四个目录的版本号要一起改。
+
+`plugins/gecho` 里不能有 `.mcp.json`：Claude Code 会自动读取它，但不认 Codex 的相对路径。使用方法写在 `plugins/gecho/skills/gecho/SKILL.md`，Claude Code 和 Codex 共用。
 
 插件自带 MCP 服务（`mcp-app.cjs`）和 Bridge（`server.cjs`），不依赖 node_modules，也不需要另外安装 Bridge。用户只需要安装 Chrome 扩展。
 
-Claude Desktop 在 `claude_desktop_config.json` 的 `mcpServers` 里加入：
+不用安装包时，Claude Desktop 可以在 `claude_desktop_config.json` 的 `mcpServers` 里加入：
 
 ```json
 "gecho": { "command": "node", "args": ["/path/to/gecho-bridge/plugins/gecho/server/mcp-app.cjs"] }
@@ -69,5 +92,5 @@ Claude Desktop 在 `claude_desktop_config.json` 的 `mcpServers` 里加入：
 `node mcp-client.js --http` 在 `http://127.0.0.1:18794/mcp` 提供同样的服务（`GECHO_MCP_APP_PORT` 换端口）。它没有鉴权，只绑定本机并拒绝所有带 `Origin` 的请求，不要直接暴露到公网。
 
 ```sh
-node --test test/mcp-server.test.js test/mcp-app-plugin.test.js test/service-lifecycle.test.js
+node --test test/mcp-server.test.js test/results.test.js test/mcp-app-plugin.test.js test/service-lifecycle.test.js
 ```

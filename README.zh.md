@@ -197,7 +197,12 @@ hermes restart
 ```
 
 ### 方式四：在 Claude Code 中一键配置
-你可以通过以下命令将服务快捷添加到 Claude Code 中：
+推荐安装插件，它自带 Bridge 和使用说明，不需要另外安装 npm 包（需要 Claude Code 2.1.275 或更新版本）：
+```text
+/plugin install gecho --marketplace gecho-ai/gecho-bridge
+```
+
+也可以只添加 MCP 服务：
 ```bash
 claude mcp add gecho-bridge -- npx -y @gecho-ai/gecho-bridge@latest
 ```

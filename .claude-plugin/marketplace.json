@@ -1,0 +1,16 @@
+{
+  "name": "gecho-bridge",
+  "owner": { "name": "Gecho AI", "url": "https://gecho.ai" },
+  "metadata": { "description": "Gecho：用你自己的浏览器采集各平台数据" },
+  "plugins": [
+    {
+      "name": "gecho",
+      "source": "./plugins/gecho",
+      "description": "用你自己的浏览器采集 TikTok、X、YouTube Shorts、Amazon 等平台的数据，自带本机 Bridge。",
+      "category": "productivity",
+      "homepage": "https://github.com/gecho-ai/gecho-bridge",
+      "license": "MIT",
+      "keywords": ["gecho", "tiktok", "amazon", "browser", "research"]
+    }
+  ]
+}

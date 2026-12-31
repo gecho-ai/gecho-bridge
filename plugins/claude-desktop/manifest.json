@@ -1,0 +1,20 @@
+{
+  "manifest_version": "0.3",
+  "name": "gecho",
+  "display_name": "Gecho",
+  "version": "0.4.0",
+  "description": "用你自己的浏览器采集 TikTok、X、YouTube Shorts、Amazon 等平台的数据。",
+  "long_description": "在你已登录的 Chrome 里采集各平台的数据，在对话里的工作台查看、筛选、对比和勾选，再交给 Claude 分析。安装包自带本机 Bridge 并自动启动，另外只需要安装 Gecho Chrome 扩展。",
+  "author": { "name": "Gecho AI", "url": "https://gecho.ai" },
+  "repository": { "type": "git", "url": "https://github.com/gecho-ai/gecho-bridge.git" },
+  "homepage": "https://github.com/gecho-ai/gecho-bridge",
+  "license": "MIT",
+  "keywords": ["gecho", "tiktok", "amazon", "browser", "research"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/mcp-app.cjs",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/mcp-app.cjs"] }
+  },
+  "tools_generated": true,
+  "compatibility": { "platforms": ["darwin", "win32"], "runtimes": { "node": ">=20" } }
+}
