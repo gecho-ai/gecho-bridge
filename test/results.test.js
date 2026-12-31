@@ -45,6 +45,7 @@ test("items from every platform become the same few fields; missing counts stay 
   assert.equal(toEntity({ product_id: 5, product_name: "P", cover_image_url: "https://i/p.jpg" }, 0, "tiktok_shop_search").kind, "product");
   assert.equal(toEntity({ author: "a", rating: 5, body: "Nice" }, 0, "amazon_reviews").kind, "comment");
   assert.equal(toEntity({ title: "x", url: "javascript:alert(1)" }, 0, "x_search").url, "");
+  assert.equal(toEntity({ text: "Twist &amp; Go &amp;lt;" }, 0, "x_search").title, "Twist & Go &lt;", "decoded once");
   assert.equal(toEntity({ nothing: 1 }, 0, "x_search"), null);
   assert.equal(toEntity({ product_name_cn: "簇", title: "t" }, 0, "tiktok_insight"), null);
   assert.match(describeEntity(video), /播放 9 赞 0/);

@@ -6,7 +6,7 @@
 宿主（Claude / Codex / DSH / OpenClaw …）
   │ stdio
   ▼
-mcp-client.js ─ src/mcp（协议与调用）─ src/tools（工具定义）─ src/results（结果读取与对比）─ src/ui/workbench.html（页面）
+mcp-client.js ─ src/mcp（协议与调用）─ src/tools（工具定义）─ src/results（结果读取与对比）─ src/monitors（监控）─ src/ui/workbench.html（页面）
   │ 本机 HTTP :18793
   ▼
 server.js（Bridge 服务）── WebSocket :18792 ──→ Chrome 扩展 ──→ 平台页面
@@ -14,7 +14,7 @@ server.js（Bridge 服务）── WebSocket :18792 ──→ Chrome 扩展 ─�
 
 ## 规则
 
-1. **逻辑只写在工具里。** 页面的每个操作都对应一次工具调用，页面不直接联网。
+1. **逻辑只写在工具里。** 页面的每个操作都对应一次工具调用。页面不能自己发请求，只能显示名单内域名的封面图。
 2. **文字结果必须完整。** `content` 要让没有页面的宿主也能完成任务；`structuredContent` 只是页面数据，只保留页面需要的字段。
 3. **已发布的工具名不改不删。** 新工具加在 `src/tools/definitions.js`，并写明标题和是否只读。
 4. **插件只是薄适配层。** `plugins/<宿主>/` 只负责怎么启动服务、怎么挂载页面。
@@ -37,6 +37,20 @@ Bridge 把每次采集存到数据目录的 `history/<目标>/<时间>.json`。`
 - `tools.js`：`get_result`、`list_results`、`compare_results`、`save_selection`。
 
 列表采集的文字结果每条一行，并附上编号，其余字段用 `get_result` 的 `fields` 读取。没有编号、带评论正文或字段无法识别时，仍返回完整 JSON。
+
+封面图由宿主直接加载，允许的域名在 `src/results/covers.js`，通过资源的 `csp.resourceDomains` 声明。不由 Bridge 下载，是因为很多用户的浏览器走代理而 Node 不走。加载不了的封面不显示。
+
+## 监控
+
+`create_monitor`、`list_monitors`、`update_monitor` 定时重复同一种采集，并和上一次对比。逻辑在 `src/monitors`，运行在 Bridge 里：
+
+- 时间计算、补跑和存储沿用 `scheduled-task*.js`，数据单独存在 `.monitors.json`，官网的 `/scheduled-jobs` 接口读不到。
+- 每次执行就是一次批量采集，因此同样有编号和历史记录，也会阻止 Bridge 在执行时被替换。
+- Bridge 没有运行时不会执行，下次启动后补一次。需要一直运行可以用 `gecho-bridge-server` 的开机启动。
+- 只报告能确定的变化：不报告“不再出现”；内容按发布时间判断是否新增；数量没有采到时不算变化。
+- 连续失败 3 次自动暂停，恢复后重新计数。
+- 最多 20 个监控，每个最多 20 个目标，启用的合计最多 50 个目标。
+- 没有主动推送，`open_gecho` 会说明最近一天的更新和失败数量。
 
 ## 登录
 
@@ -87,10 +101,19 @@ npm run build:claude-desktop   # 同时生成 release/gecho-claude-desktop-<版�
 "gecho": { "command": "node", "args": ["/path/to/gecho-bridge/plugins/gecho/server/mcp-app.cjs"] }
 ```
 
+## 选工具测试
+
+`scripts/eval-tool-selection.js` 用 40 条常见请求检查 Agent 会不会选对工具。增删工具或改描述后运行：
+
+```sh
+node scripts/eval-tool-selection.js prompt > /tmp/prompt.txt   # 交给任意模型，把回复存成文件
+node scripts/eval-tool-selection.js score /tmp/reply.txt
+```
+
 ## 调试
 
 `node mcp-client.js --http` 在 `http://127.0.0.1:18794/mcp` 提供同样的服务（`GECHO_MCP_APP_PORT` 换端口）。它没有鉴权，只绑定本机并拒绝所有带 `Origin` 的请求，不要直接暴露到公网。
 
 ```sh
-node --test test/mcp-server.test.js test/results.test.js test/mcp-app-plugin.test.js test/service-lifecycle.test.js
+node --test test/mcp-server.test.js test/results.test.js test/monitors.test.js test/mcp-app-plugin.test.js test/service-lifecycle.test.js
 ```

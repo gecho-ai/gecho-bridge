@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "gecho",
   "display_name": "Gecho",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "用你自己的浏览器采集 TikTok、X、YouTube Shorts、Amazon 等平台的数据。",
   "long_description": "在你已登录的 Chrome 里采集各平台的数据，在对话里的工作台查看、筛选、对比和勾选，再交给 Claude 分析。安装包自带本机 Bridge 并自动启动，另外只需要安装 Gecho Chrome 扩展。",
   "author": { "name": "Gecho AI", "url": "https://gecho.ai" },

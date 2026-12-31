@@ -35,8 +35,9 @@ const { createAttemptTimer } = require("./attempt-timer");
 const { createEventLog } = require("./event-log");
 const { runBatch, batchMeta, toBatchItemResult } = require("./batch-collect");
 const { JOB_COLLECT_LIMIT_MS, RESULT_GRACE_MS } = require("./collect-limits");
-const { ScheduledTaskStore, getPublicScheduledTask } = require("./scheduled-task-store");
+const { getPublicScheduledTask, openScheduledTaskStore } = require("./scheduled-task-store");
 const { ScheduledTaskScheduler } = require("./scheduled-task-scheduler");
+const { createMonitorRuntime } = require("./src/monitors/runtime");
 
 const WS_PORT = Number(process["env"].GECHO_WS_PORT || 18792);
 const HTTP_PORT = Number(process["env"].GECHO_HTTP_PORT || 18793);
@@ -121,6 +122,7 @@ let shuttingDown = false;
 let lastDispatchedRequestId = "";
 let scheduledTaskStore = null;
 let scheduledTaskScheduler = null;
+let monitorRuntime = null;
 const BRIDGE_TRACE_LIMIT = 100;
 const bridgeTrace = [];
 const writeEventLog = createEventLog(path.join(JOBS_DIR, "bridge_events.jsonl"));
@@ -1657,6 +1659,7 @@ async function runBatchJob(jobId, { items, concurrency }, savePath, targetWarnin
     `write_batch:${jobId}`
   );
   updateJob(jobId, { status: "completed", stage: "completed", data: results, meta, savePath: writeError ? "" : savePath, saveWarning: writeError || targetWarning, completedAt: Date.now() });
+  return results;
 }
 
 async function writeBatchFile(savePath, results) {
@@ -1664,6 +1667,7 @@ async function writeBatchFile(savePath, results) {
   await writeFileAtomicAsync(savePath, JSON.stringify(results, null, 2));
 }
 
+/** finished 在全部目标结束后给出每个目标的结果。 */
 function startBatchJob(payload) {
   const { tool, items, concurrency, save_dir: saveDir } = payload;
   if (!Array.isArray(items) || !items.length || items.some((item) => !item?.action || !item.params)) throw new Error("items 无效");
@@ -1675,10 +1679,11 @@ function startBatchJob(payload) {
   });
   schedulePersistAsyncJobs();
   appendJobEvent(jobId, "job_created", { action: "batch_collect", tool, items: items.length, concurrency });
-  runBatchJob(jobId, { items, concurrency }, savePath, saveWarning).catch((error) => {
+  const finished = runBatchJob(jobId, { items, concurrency }, savePath, saveWarning).catch((error) => {
     updateJob(jobId, { status: "error", stage: "batch_failed", error: error.message });
+    return [];
   });
-  return { jobId, savePath };
+  return { jobId, savePath, finished };
 }
 
 async function dispatchScheduledTaskToExtension(task, run) {
@@ -1779,28 +1784,7 @@ async function dispatchScheduledTaskToExtension(task, run) {
 }
 
 function initializeScheduledTaskRuntime() {
-  try {
-    scheduledTaskStore = new ScheduledTaskStore({
-      filePath: SCHEDULED_TASKS_STORE_PATH,
-      maxRuns: SCHEDULED_MAX_RUNS_PER_TASK
-    });
-  } catch (error) {
-    console.error(`Failed to load scheduled task store: ${error.message}`);
-    try {
-      if (fs.existsSync(SCHEDULED_TASKS_STORE_PATH)) {
-        const backupPath = `${SCHEDULED_TASKS_STORE_PATH}.corrupt-${Date.now()}`;
-        fs.renameSync(SCHEDULED_TASKS_STORE_PATH, backupPath);
-        console.error(`Corrupted scheduled task file moved to: ${backupPath}`);
-      }
-    } catch (backupError) {
-      console.error(`Failed to back up scheduled task store: ${backupError.message}`);
-    }
-    scheduledTaskStore = new ScheduledTaskStore({
-      filePath: SCHEDULED_TASKS_STORE_PATH,
-      maxRuns: SCHEDULED_MAX_RUNS_PER_TASK
-    });
-  }
-
+  scheduledTaskStore = openScheduledTaskStore({ filePath: SCHEDULED_TASKS_STORE_PATH, maxRuns: SCHEDULED_MAX_RUNS_PER_TASK });
   scheduledTaskScheduler = new ScheduledTaskScheduler({
     store: scheduledTaskStore,
     dispatchTask: dispatchScheduledTaskToExtension,
@@ -1809,9 +1793,11 @@ function initializeScheduledTaskRuntime() {
   });
   scheduledTaskScheduler.start();
   console.log(`♻️ Restored scheduled flywheel tasks: ${scheduledTaskStore.list().length}`);
+  monitorRuntime = createMonitorRuntime({ dataDir: JOBS_DIR, startBatch: startBatchJob, trace: traceBridgeEvent });
+  monitorRuntime.start();
 }
 
-/** 正在执行的任务数。上次运行遗留的任务不算，它们不受本次关闭影响。 */
+/** 正在执行的任务数。监控也是批量任务，已包含在内。上次运行遗留的任务不算，它们不受本次关闭影响。 */
 function countActiveTasks() {
   const jobs = [...asyncJobs.values()].filter((job) => job?.status === "running" && Number(job.startTime) >= SERVICE_STARTED_AT);
   const scheduled = [...pendingRequests.keys()].filter((requestId) => requestId.startsWith("scheduled-"));
@@ -1843,6 +1829,7 @@ function gracefulShutdown(reason) {
     cleanupTimer = null;
   }
   scheduledTaskScheduler?.stop();
+  monitorRuntime?.stop();
 
   try {
     if (extensionSocket && extensionSocket.readyState === 1) {
@@ -2342,6 +2329,7 @@ const server = http.createServer(async (req, res) => {
       extensionConnected: isExtensionConnected(),
       activeTasks: countActiveTasks(),
       userAction: findUserAction(pendingRequests.values()),
+      monitors: monitorRuntime.summary(),
       lastConnectedBrowser: lastBrowserConnection?.browser || null,
       lastConnectedProfile: lastBrowserConnection?.profileId || null,
       extensionOnboarding: loadOnboardingState(),
@@ -2466,6 +2454,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (await monitorRuntime.handleRequest(req, res, { pathname: requestUrl.pathname, readJsonBody, sendJson })) return;
+
   // 各平台的采集结果和卡点统计，数据在插件本机，这里只转发。
   if (req.method === "GET" && req.url === "/collect-stats") {
     const connection = getOpenExtensionConnection();
@@ -2533,7 +2523,10 @@ const server = http.createServer(async (req, res) => {
         res.statusCode = 400;
         return res.end(JSON.stringify({ error: "Missing action" }));
       }
-      if (action === "batch_collect") return res.end(JSON.stringify({ success: true, ...startBatchJob(payload) }));
+      if (action === "batch_collect") {
+        const { jobId, savePath } = startBatchJob(payload);
+        return res.end(JSON.stringify({ success: true, jobId, savePath }));
+      }
 
       const jobId = `job-${Date.now()}-${requestIdCounter++}`;
       const connection = await traceExtensionConnection(action, jobId + ":a1");

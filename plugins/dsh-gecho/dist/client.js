@@ -44,7 +44,7 @@ function GechoPanel(){
       const reply=(payload)=>frame.postMessage({jsonrpc:"2.0",...payload},"*");
       if(msg.id==null) return; // notifications (initialized, size-changed) need no answer
       if(msg.method==="ui/initialize"){
-        reply({id:msg.id,result:{protocolVersion:"2026-01-26",hostInfo:{name:"dsh-gecho",version:"0.4.0"},hostContext:{displayMode:"fullscreen"}}});
+        reply({id:msg.id,result:{protocolVersion:"2026-01-26",hostInfo:{name:"dsh-gecho",version:"0.5.0"},hostContext:{displayMode:"fullscreen"}}});
       }else if(msg.method==="tools/call"){
         try{ reply({id:msg.id,result:await callHost(msg.params)}); }
         catch(e){ reply({id:msg.id,error:{code:-32000,message:String(e.message||e)}}); }

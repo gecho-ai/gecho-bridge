@@ -4780,6 +4780,7 @@ var require_batch_collect = __commonJS({
         }
       }
     ];
+    var allowedConcurrency = (tool, concurrency) => ONE_AT_A_TIME.has(tool) ? 1 : concurrency;
     var isBatchTool = (toolName) => toolName === "batch_collect";
     function toBatchRequest(input, toRequest, argumentNames) {
       const { tool, targets, args, concurrency = DEFAULT_CONCURRENCY, save_dir: saveDir } = input && typeof input === "object" ? input : {};
@@ -4803,7 +4804,7 @@ var require_batch_collect = __commonJS({
       });
       return {
         action: "batch_collect",
-        params: { tool, items, concurrency: ONE_AT_A_TIME.has(tool) ? 1 : concurrency, ...saveDir ? { save_dir: saveDir } : {} }
+        params: { tool, items, concurrency: allowedConcurrency(tool, concurrency), ...saveDir ? { save_dir: saveDir } : {} }
       };
     }
     var wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -4894,7 +4895,7 @@ ${hints.join("")}` : ""}${savePath ? `
 \u90E8\u5206\u5185\u5BB9\uFF08\u5DF2\u622A\u65AD\uFF09\uFF1A
 ${samples.join("\n\n")}` : ""}`;
     }
-    module2.exports = { BATCH_TOOLS, isBatchTool, toBatchRequest, runBatch: runBatch2, toBatchItemResult: toBatchItemResult2, batchMeta: batchMeta2, describeBatch };
+    module2.exports = { BATCH_TOOLS, allowedConcurrency, isBatchTool, toBatchRequest, runBatch: runBatch2, toBatchItemResult: toBatchItemResult2, batchMeta: batchMeta2, describeBatch };
   }
 });
 
@@ -5141,10 +5142,12 @@ var require_scheduled_task_store = __commonJS({
         latestRun: runs.length ? clone(runs[runs.length - 1]) : null
       };
     }
-    var ScheduledTaskStore2 = class {
-      constructor({ filePath, maxRuns = 100, now = Date.now, idFactory } = {}) {
+    var ScheduledTaskStore = class {
+      /** normalize 决定任务的内容；默认是官网的飞轮任务，本地监控传入自己的校验。 */
+      constructor({ filePath, maxRuns = 100, now = Date.now, idFactory, normalize = normalizeScheduledTask } = {}) {
         if (!filePath) throw new Error("filePath is required");
         this.filePath = filePath;
+        this.normalize = normalize;
         this.maxRuns = Math.max(1, Number(maxRuns) || 100);
         this.now = typeof now === "function" ? now : Date.now;
         this.idFactory = typeof idFactory === "function" ? idFactory : () => `schedule-${Date.now()}-${crypto.randomUUID()}`;
@@ -5173,7 +5176,7 @@ var require_scheduled_task_store = __commonJS({
         }
       }
       restoreTask(saved, id) {
-        const normalized = normalizeScheduledTask(
+        const normalized = this.normalize(
           { ...saved, enabled: false },
           { nowMs: this.now() }
         );
@@ -5227,7 +5230,7 @@ var require_scheduled_task_store = __commonJS({
         return Array.from(this.jobs.values()).find((job) => job.taskRef === normalizedRef) || null;
       }
       create(input, nowMs = this.now()) {
-        const normalized = normalizeScheduledTask(input, { nowMs });
+        const normalized = this.normalize(input, { nowMs });
         if (this.findByTaskRef(normalized.taskRef)) {
           const error = new Error("A scheduled task with this taskRef already exists");
           error.code = "SCHEDULED_TASK_EXISTS";
@@ -5272,7 +5275,7 @@ var require_scheduled_task_store = __commonJS({
           schedule: patch.schedule === void 0 ? current.schedule : patch.schedule,
           enabled: patch.enabled === void 0 ? current.enabled : patch.enabled
         };
-        const normalized = normalizeScheduledTask(merged, { nowMs });
+        const normalized = this.normalize(merged, { nowMs });
         if (normalized.taskRef !== current.taskRef) {
           const other = this.findByTaskRef(normalized.taskRef);
           if (other && other.id !== current.id) {
@@ -5345,8 +5348,26 @@ var require_scheduled_task_store = __commonJS({
         return getPublicScheduledTask2(this.get(id));
       }
     };
+    function openScheduledTaskStore2(options) {
+      try {
+        return new ScheduledTaskStore(options);
+      } catch (error) {
+        console.error(`Failed to load scheduled task store: ${error.message}`);
+        try {
+          if (fs2.existsSync(options.filePath)) {
+            const backupPath = `${options.filePath}.corrupt-${Date.now()}`;
+            fs2.renameSync(options.filePath, backupPath);
+            console.error(`Corrupted scheduled task file moved to: ${backupPath}`);
+          }
+        } catch (backupError) {
+          console.error(`Failed to back up scheduled task store: ${backupError.message}`);
+        }
+        return new ScheduledTaskStore(options);
+      }
+    }
     module2.exports = {
-      ScheduledTaskStore: ScheduledTaskStore2,
+      openScheduledTaskStore: openScheduledTaskStore2,
+      ScheduledTaskStore,
       getPublicScheduledTask: getPublicScheduledTask2
     };
   }
@@ -5573,6 +5594,390 @@ var require_scheduled_task_scheduler = __commonJS({
   }
 });
 
+// src/monitors/monitor.js
+var require_monitor = __commonJS({
+  "src/monitors/monitor.js"(exports2, module2) {
+    "use strict";
+    var { calculateNextRunAtMs, normalizeMisfirePolicy, normalizeSchedule } = require_scheduled_task();
+    var MAX_TARGETS = 20;
+    var MAX_MONITORS = 20;
+    var MAX_ACTIVE_TARGETS = 50;
+    function readItems(items) {
+      if (!Array.isArray(items) || !items.length || items.length > MAX_TARGETS) throw new Error(`\u76D1\u63A7\u76EE\u6807\u5FC5\u987B\u662F 1-${MAX_TARGETS} \u4E2A\u3002`);
+      return items.map((item) => {
+        const target = String(item?.target || "").trim();
+        if (!target || !item.action || !item.params || typeof item.params !== "object") throw new Error("\u76D1\u63A7\u76EE\u6807\u65E0\u6548\u3002");
+        return { target, action: String(item.action), params: item.params };
+      });
+    }
+    function normalizeMonitor(input = {}, { nowMs = Date.now() } = {}) {
+      const items = readItems(input.items);
+      const schedule = normalizeSchedule(input.schedule);
+      if (schedule.type === "once") throw new Error("\u76D1\u63A7\u53EA\u652F\u6301\u6BCF\u5929\u6216\u6BCF\u5468\u3002");
+      const tool = String(input.tool || "");
+      const enabled = input.enabled !== false;
+      return {
+        taskRef: String(input.taskRef || ""),
+        taskVersion: 1,
+        name: String(input.name || "").trim().slice(0, 80) || `${tool}\uFF1A${items[0].target}`.slice(0, 80),
+        tool,
+        items,
+        schedule,
+        // 电脑或 Bridge 当时没有运行，下次启动后补一次。
+        ...normalizeMisfirePolicy({ misfirePolicy: "run_once" }),
+        // 恢复之后才重新计算连续失败次数。
+        resumedAt: Number(input.resumedAt) || 0,
+        pausedReason: enabled ? "" : String(input.pausedReason || ""),
+        enabled,
+        status: enabled ? "scheduled" : "paused",
+        nextRunAt: enabled ? new Date(calculateNextRunAtMs(schedule, nowMs)).toISOString() : null
+      };
+    }
+    function assertCapacity(monitors, monitor) {
+      const others = monitors.filter(({ id }) => id !== monitor.id);
+      if (others.length >= MAX_MONITORS) throw new Error(`\u6700\u591A\u4FDD\u5B58 ${MAX_MONITORS} \u4E2A\u76D1\u63A7\uFF0C\u8BF7\u5148\u5220\u9664\u4E0D\u7528\u7684\u3002`);
+      const targets = others.filter(({ enabled }) => enabled).reduce((total, { items }) => total + items.length, monitor.items.length);
+      if (targets > MAX_ACTIVE_TARGETS) throw new Error(`\u542F\u7528\u7684\u76D1\u63A7\u5408\u8BA1\u6700\u591A ${MAX_ACTIVE_TARGETS} \u4E2A\u76EE\u6807\uFF0C\u8BF7\u51CF\u5C11\u76EE\u6807\u6216\u6682\u505C\u5176\u4ED6\u76D1\u63A7\u3002`);
+    }
+    module2.exports = { MAX_TARGETS, assertCapacity, normalizeMonitor };
+  }
+});
+
+// src/results/entities.js
+var require_entities = __commonJS({
+  "src/results/entities.js"(exports2, module2) {
+    "use strict";
+    var METRICS = {
+      plays: { label: "\u64AD\u653E", fields: ["playCount", "play_count", "viewCount", "view_count"] },
+      likes: { label: "\u8D5E", fields: ["likeCount", "like_count"] },
+      comments: { label: "\u8BC4\u8BBA", fields: ["commentCount", "comment_count", "replyCount"] },
+      shares: { label: "\u5206\u4EAB", fields: ["shareCount", "share_count", "retweetCount"] },
+      score: { label: "\u5F97\u5206", fields: ["score"] },
+      sold: { label: "\u9500\u91CF", fields: ["soldCount", "sold_count", "boughtRecentlyCount"] },
+      reviews: { label: "\u8BC4\u4EF7\u6570", fields: ["reviewCount", "review_count"] },
+      rating: { label: "\u8BC4\u5206", fields: ["rating"] },
+      followers: { label: "\u7C89\u4E1D", fields: ["followerCount", "authorFollowerCount", "author_follower_count", "subscriberCount"] }
+    };
+    var METRIC_NAMES = Object.keys(METRICS);
+    var KIND_METRICS = {
+      content: ["plays", "likes", "comments", "shares", "score"],
+      product: ["rating", "reviews", "sold"],
+      account: ["followers", "likes"],
+      comment: ["rating", "likes", "score"]
+    };
+    var isPresent = (value) => value !== void 0 && value !== null && value !== "";
+    var pick = (item, names) => item[names.find((name) => isPresent(item[name]))];
+    var HTML_ENTITIES = { "&lt;": "<", "&gt;": ">", "&amp;": "&" };
+    var toText = (value, max) => isPresent(value) && typeof value !== "object" ? String(value).replace(/&(?:lt|gt|amp);/g, (entity) => HTML_ENTITIES[entity]).replace(/\s+/g, " ").trim().slice(0, max) : "";
+    var toUrl = (value) => typeof value === "string" && /^https?:\/\//i.test(value) ? value : "";
+    function toNumber(value) {
+      if (!isPresent(value) || typeof value === "object" || typeof value === "boolean") return null;
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    }
+    function readMetric(item, name) {
+      const field = METRICS[name].fields.find((key) => isPresent(item[key]));
+      if (!field) return null;
+      const evidence = item.countEvidence?.[field]?.status;
+      if (evidence && evidence !== "observed") return null;
+      const value = toNumber(item[field]);
+      return name === "rating" && value === 0 ? null : value;
+    }
+    function toPrice(value) {
+      const match = String(isPresent(value) ? value : "").match(/\d[\d.,\s\u00a0]*/);
+      if (!match) return null;
+      let text = match[0].replace(/[\s\u00a0]/g, "").replace(/[.,]+$/, "");
+      const decimal = text.match(/[.,](\d{1,2})$/);
+      text = decimal ? `${text.slice(0, decimal.index).replace(/[.,]/g, "")}.${decimal[1]}` : text.replace(/[.,]/g, "");
+      return toNumber(text);
+    }
+    function kindOf(item, action) {
+      if (!item || typeof item !== "object" || item.error === true || /insight|semrush|ahrefs/.test(action)) return "";
+      if (/_reviews$/.test(action) || Number(item.depth) > 0 || item.role && item.role !== "main") return "comment";
+      if (isPresent(item.asin) || isPresent(item.price) || isPresent(item.productUrl) || isPresent(item.product_id)) return "product";
+      if (isPresent(item.title) || isPresent(item.text) || isPresent(item.body)) return "content";
+      return isPresent(pick(item, METRICS.followers.fields)) ? "account" : "";
+    }
+    function toEntity(item, index, action = "") {
+      const kind = kindOf(item, action);
+      if (!kind) return null;
+      const media = Array.isArray(item.mediaUrls) ? item.mediaUrls[0] : "";
+      const name = toText(pick(item, ["authorName", "nickname", "author"]), 80);
+      const title = kind === "account" ? name : toText(pick(item, ["title", "product_name", "text"]), 300);
+      const body = kind === "comment" ? toText(pick(item, ["body", "text"]), 500) : "";
+      return {
+        index,
+        kind,
+        id: toText(pick(item, ["id", "asin", "video_id", "product_id"]), 200),
+        title: title || body.slice(0, 300),
+        ...body && body !== title ? { body } : {},
+        author: toText(pick(item, ["author", "uniqueId", "userId", "nickname", "authorName"]), 80),
+        url: toUrl(pick(item, ["productUrl", "url", "videoUrl", "video_url", "channelUrl"].filter((key) => toUrl(item[key])))),
+        cover: toUrl(pick(item, ["cover", "cover_url", "mainImg", "imageUrl", "authorAvatar"]) || media),
+        publishedAt: toText(pick(item, ["publishedAt", "date", "createdAt", "publishedText"]), 80),
+        ...kind === "product" ? {
+          price: toText(item.price, 40),
+          currency: toText(item.currency, 8),
+          shop: toText(pick(item, ["shopName", "shop_name", "seller", "brand"]), 80)
+        } : {},
+        metrics: Object.fromEntries(KIND_METRICS[kind].map((metric) => [metric, readMetric(item, metric)]))
+      };
+    }
+    function valueOf(item, name) {
+      if (name === "price") return toPrice(item.price);
+      if (name === "publishedAt") return Date.parse(item.publishedAt || item.createdAt || "") || null;
+      return METRICS[name] ? readMetric(item, name) : null;
+    }
+    function describeEntity(entity) {
+      const metrics = Object.entries(entity.metrics).filter(([, value]) => value !== null).map(([name, value]) => `${METRICS[name].label} ${value}`);
+      const parts = [
+        entity.title || "\uFF08\u65E0\u6807\u9898\uFF09",
+        entity.price && `${entity.price}${entity.currency && !entity.price.includes(entity.currency) ? ` ${entity.currency}` : ""}`,
+        entity.shop,
+        entity.author && entity.kind !== "account" && `@${entity.author}`,
+        metrics.join(" "),
+        entity.body,
+        entity.publishedAt.slice(0, 10),
+        entity.url
+      ];
+      return `${entity.index + 1}. ${parts.filter(Boolean).join("\uFF5C")}`;
+    }
+    module2.exports = { KIND_METRICS, METRICS, METRIC_NAMES, describeEntity, toEntity, valueOf };
+  }
+});
+
+// src/results/compare.js
+var require_compare = __commonJS({
+  "src/results/compare.js"(exports2, module2) {
+    "use strict";
+    var { KIND_METRICS, toEntity, valueOf } = require_entities();
+    function indexById({ data, action }) {
+      const items = /* @__PURE__ */ new Map();
+      data.forEach((item, index) => {
+        const entity = toEntity(item, index, action);
+        const key = entity && (entity.id || entity.url);
+        if (key && !items.has(key)) items.set(key, { item, entity });
+      });
+      return items;
+    }
+    var changeRate = ({ before, after }) => Math.abs(after - before) / Math.max(Math.abs(before), 1);
+    function compareRecords(previous, current) {
+      const before = indexById(previous);
+      const after = indexById(current);
+      const changed = [];
+      for (const [key, { item, entity }] of after) {
+        const old = before.get(key);
+        if (!old) continue;
+        const changes = ["price", ...KIND_METRICS[entity.kind]].map((name) => ({ name, before: valueOf(old.item, name), after: valueOf(item, name) })).filter((change) => change.before !== null && change.after !== null && change.before !== change.after);
+        if (changes.length) changed.push({ entity, changes });
+      }
+      const largest = ({ changes }) => Math.max(...changes.map(changeRate));
+      return {
+        added: [...after].filter(([key]) => !before.has(key)).map(([, { entity }]) => entity),
+        removed: [...before].filter(([key]) => !after.has(key)).map(([, { entity }]) => entity),
+        changed: changed.sort((a, b) => largest(b) - largest(a)),
+        matched: [...after.keys()].filter((key) => before.has(key)).length
+      };
+    }
+    module2.exports = { compareRecords };
+  }
+});
+
+// src/monitors/report.js
+var require_report = __commonJS({
+  "src/monitors/report.js"(exports2, module2) {
+    "use strict";
+    var { compareRecords } = require_compare();
+    var { readPrevious, readResult, resultIdOf } = require_store();
+    var MAX_ENTRIES = 10;
+    var DAY_MS = 864e5;
+    var isPartial = ({ meta }) => meta?.status === "partial";
+    function findAdded(added, previous, current) {
+      const comparable = !isPartial(previous) && !isPartial(current) && previous.data.length >= current.data.length;
+      const since = Date.parse(previous.savedAt) - DAY_MS;
+      return added.filter(({ kind, publishedAt }) => {
+        const time = kind === "content" ? Date.parse(publishedAt) : NaN;
+        return Number.isFinite(time) ? time > since : comparable;
+      });
+    }
+    var hasUpdate = ({ added, changed }) => added.length > 0 || changed.some(({ entity }) => entity.kind === "product");
+    async function reportTarget(dataDir, { target, status, historyPath, errorCode, errorMessage }) {
+      if (!historyPath) return { target, status, errorCode: errorCode || "", errorMessage: errorMessage || "" };
+      const current = await readResult(dataDir, resultIdOf(historyPath));
+      const previous = await readPrevious(dataDir, current);
+      const base = { target, status, resultId: current.resultId, count: current.data.length };
+      if (!previous) return { ...base, baseline: true };
+      const compared = compareRecords(previous, current);
+      const added = findAdded(compared.added, previous, current);
+      return {
+        ...base,
+        baseResultId: previous.resultId,
+        baseCollectedAt: previous.savedAt,
+        hasUpdate: hasUpdate({ added, changed: compared.changed }),
+        counts: { changed: compared.changed.length, added: added.length },
+        changed: compared.changed.slice(0, MAX_ENTRIES),
+        added: added.slice(0, MAX_ENTRIES)
+      };
+    }
+    async function buildReport(dataDir, results) {
+      const targets = [];
+      for (const result of results) {
+        targets.push(await reportTarget(dataDir, result).catch((error) => ({ target: result.target, status: "failed", errorCode: "COMPARE_FAILED", errorMessage: error.message })));
+      }
+      return { hasUpdate: targets.some((target) => target.hasUpdate), targets };
+    }
+    module2.exports = { buildReport };
+  }
+});
+
+// src/monitors/runtime.js
+var require_runtime = __commonJS({
+  "src/monitors/runtime.js"(exports2, module2) {
+    "use strict";
+    var path2 = require("node:path");
+    var { allowedConcurrency } = require_batch_collect();
+    var { openScheduledTaskStore: openScheduledTaskStore2 } = require_scheduled_task_store();
+    var { ScheduledTaskScheduler: ScheduledTaskScheduler2 } = require_scheduled_task_scheduler();
+    var { assertCapacity, normalizeMonitor } = require_monitor();
+    var { buildReport } = require_report();
+    var STORE_FILE = ".monitors.json";
+    var MAX_RUNS = 30;
+    var CONCURRENCY = 2;
+    var MAX_FAILURES = 3;
+    var START_DELAY_MS = 6e4;
+    var RECENT_MS = 864e5;
+    var isUsable = ({ status }) => status === "ok" || status === "partial";
+    var trailingFailures = (runs) => {
+      const last = runs.findLastIndex((run) => run.status !== "failed");
+      return runs.length - 1 - last;
+    };
+    function createMonitorRuntime2({ dataDir, startBatch, trace = () => {
+    }, startDelayMs = START_DELAY_MS }) {
+      const store = openScheduledTaskStore2({ filePath: path2.join(dataDir, STORE_FILE), maxRuns: MAX_RUNS, normalize: normalizeMonitor });
+      const scheduler = new ScheduledTaskScheduler2({ store, dispatchTask: collect, onError: (error) => console.error(`Monitor failed: ${error.message}`) });
+      let startTimer = null;
+      async function collect(monitor, run) {
+        const { jobId, finished } = startBatch({ tool: monitor.tool, items: monitor.items, concurrency: allowedConcurrency(monitor.tool, CONCURRENCY) });
+        trace("monitor_started", { monitorId: monitor.id, jobId, targets: monitor.items.length });
+        const results = await finished;
+        const report = await buildReport(dataDir, results);
+        store.updateRun(monitor.id, run.id, { jobId, report });
+        trace("monitor_finished", { monitorId: monitor.id, jobId, hasUpdate: report.hasUpdate });
+        if (results.some(isUsable)) return { accepted: true };
+        const failed = results.find((result) => result.errorCode) || {};
+        pauseAfterFailures(monitor.id);
+        throw Object.assign(new Error(failed.errorMessage || "\u6240\u6709\u76EE\u6807\u90FD\u6CA1\u6709\u91C7\u96C6\u6210\u529F"), { code: failed.errorCode || "MONITOR_FAILED" });
+      }
+      function pauseAfterFailures(id) {
+        const current = store.get(id);
+        if (!current || trailingFailures(current.runs.slice(0, -1).filter((run) => run.startedAt >= current.resumedAt)) + 1 < MAX_FAILURES) return;
+        store.updateRuntime(id, { enabled: false, status: "paused", nextRunAt: null, pausedReason: "FAILED_REPEATEDLY" });
+      }
+      function closeInterruptedRuns() {
+        for (const { id, runs } of store.list()) {
+          for (const run of runs) {
+            if (run.status === "dispatching") store.updateRun(id, run.id, { status: "failed", errorCode: "INTERRUPTED", error: "Bridge \u5728\u91C7\u96C6\u8FC7\u7A0B\u4E2D\u9000\u51FA" });
+          }
+        }
+      }
+      function toPublic(monitor, { runLimit = 1 } = {}) {
+        const { id, name, tool, items, schedule, enabled, nextRunAt, pausedReason, runs } = monitor;
+        return {
+          id,
+          name,
+          tool,
+          targets: items.map(({ target }) => target),
+          schedule,
+          enabled,
+          nextRunAt: enabled ? nextRunAt : null,
+          running: scheduler.activeTaskIds.has(id),
+          pausedReason,
+          runs: runs.slice(-runLimit).reverse().map((run) => ({
+            status: run.status === "dispatched" ? "completed" : run.status === "dispatching" ? "running" : run.status,
+            startedAt: new Date(run.startedAt).toISOString(),
+            jobId: run.jobId || "",
+            errorCode: run.errorCode || "",
+            error: run.error || "",
+            report: run.report || null
+          }))
+        };
+      }
+      function create(input) {
+        const taskRef = `monitor-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        assertCapacity(store.list(), normalizeMonitor({ ...input, taskRef }));
+        return store.create({ ...input, taskRef, enabled: true });
+      }
+      function update(id, { name, schedule, enabled }) {
+        const current = store.get(id);
+        if (!current) return null;
+        const patch = Object.fromEntries(Object.entries({ name, schedule, enabled }).filter(([, value]) => value !== void 0));
+        if (enabled && !current.enabled) assertCapacity(store.list(), current);
+        if (enabled && !current.enabled) patch.resumedAt = Date.now();
+        return store.update(id, patch);
+      }
+      function runNow(id) {
+        if (scheduler.activeTaskIds.has(id)) throw Object.assign(new Error("\u8FD9\u4E2A\u76D1\u63A7\u6B63\u5728\u91C7\u96C6\u3002"), { statusCode: 409 });
+        scheduler.runNow(id).catch((error) => console.error(`Monitor failed: ${error.message}`));
+      }
+      async function handleRequest(req, res, { pathname, readJsonBody: readJsonBody2, sendJson: sendJson2 }) {
+        const [, id, action] = pathname.match(/^\/monitors(?:\/([^/]+)(?:\/(run))?)?$/) || [null, null, null];
+        if (!/^\/monitors(?:\/|$)/.test(pathname)) return false;
+        try {
+          if (!id && req.method === "GET") {
+            sendJson2(res, { monitors: store.list().map((monitor) => toPublic(monitor)) });
+          } else if (!id && req.method === "POST" && pathname === "/monitors") {
+            const monitor = create(await readJsonBody2(req));
+            scheduler.arm();
+            sendJson2(res, { monitor: toPublic(monitor) }, 201);
+          } else if (!store.get(id)) {
+            sendJson2(res, { error: "\u627E\u4E0D\u5230\u8FD9\u4E2A\u76D1\u63A7\u3002" }, 404);
+          } else if (action === "run" && req.method === "POST") {
+            runNow(id);
+            sendJson2(res, { monitor: toPublic(store.get(id)) }, 202);
+          } else if (!action && req.method === "GET") {
+            sendJson2(res, { monitor: toPublic(store.get(id), { runLimit: MAX_RUNS }) });
+          } else if (!action && req.method === "PATCH") {
+            const monitor = update(id, await readJsonBody2(req));
+            scheduler.arm();
+            sendJson2(res, { monitor: toPublic(monitor) });
+          } else if (!action && req.method === "DELETE") {
+            const monitor = store.get(id);
+            store.remove(id);
+            scheduler.arm();
+            sendJson2(res, { monitor: toPublic(monitor) });
+          } else {
+            sendJson2(res, { error: "\u4E0D\u652F\u6301\u7684\u64CD\u4F5C\u3002" }, 405);
+          }
+        } catch (error) {
+          sendJson2(res, { error: error.message }, error.statusCode || 400);
+        }
+        return true;
+      }
+      function summary() {
+        const monitors = store.list();
+        const recent = monitors.map(({ lastRun }) => lastRun).filter((run) => run && Date.now() - run.startedAt < RECENT_MS);
+        return {
+          total: monitors.length,
+          enabled: monitors.filter(({ enabled }) => enabled).length,
+          updated: recent.filter((run) => run.report?.hasUpdate).length,
+          failed: recent.filter((run) => run.status === "failed").length
+        };
+      }
+      function start() {
+        closeInterruptedRuns();
+        startTimer = setTimeout(() => scheduler.start(), startDelayMs);
+        startTimer.unref?.();
+      }
+      function stop() {
+        clearTimeout(startTimer);
+        scheduler.stop();
+      }
+      return { handleRequest, start, stop, summary };
+    }
+    module2.exports = { createMonitorRuntime: createMonitorRuntime2 };
+  }
+});
+
 // src/service/compatibility.js
 var require_compatibility = __commonJS({
   "src/service/compatibility.js"(exports2, module2) {
@@ -5642,8 +6047,9 @@ var { createAttemptTimer } = require_attempt_timer();
 var { createEventLog } = require_event_log();
 var { runBatch, batchMeta, toBatchItemResult } = require_batch_collect();
 var { JOB_COLLECT_LIMIT_MS, RESULT_GRACE_MS } = require_collect_limits();
-var { ScheduledTaskStore, getPublicScheduledTask } = require_scheduled_task_store();
+var { getPublicScheduledTask, openScheduledTaskStore } = require_scheduled_task_store();
 var { ScheduledTaskScheduler } = require_scheduled_task_scheduler();
+var { createMonitorRuntime } = require_runtime();
 var WS_PORT = Number(process["env"].GECHO_WS_PORT || 18792);
 var HTTP_PORT = Number(process["env"].GECHO_HTTP_PORT || 18793);
 var ONBOARDING_PATH = "/onboarding";
@@ -5719,6 +6125,7 @@ var shuttingDown = false;
 var lastDispatchedRequestId = "";
 var scheduledTaskStore = null;
 var scheduledTaskScheduler = null;
+var monitorRuntime = null;
 var BRIDGE_TRACE_LIMIT = 100;
 var bridgeTrace = [];
 var writeEventLog = createEventLog(path.join(JOBS_DIR, "bridge_events.jsonl"));
@@ -7055,6 +7462,7 @@ async function runBatchJob(jobId, { items, concurrency }, savePath, targetWarnin
     `write_batch:${jobId}`
   );
   updateJob(jobId, { status: "completed", stage: "completed", data: results, meta, savePath: writeError ? "" : savePath, saveWarning: writeError || targetWarning, completedAt: Date.now() });
+  return results;
 }
 async function writeBatchFile(savePath, results) {
   await fs.promises.mkdir(path.dirname(savePath), { recursive: true });
@@ -7081,10 +7489,11 @@ function startBatchJob(payload) {
   });
   schedulePersistAsyncJobs();
   appendJobEvent(jobId, "job_created", { action: "batch_collect", tool, items: items.length, concurrency });
-  runBatchJob(jobId, { items, concurrency }, savePath, saveWarning).catch((error) => {
+  const finished = runBatchJob(jobId, { items, concurrency }, savePath, saveWarning).catch((error) => {
     updateJob(jobId, { status: "error", stage: "batch_failed", error: error.message });
+    return [];
   });
-  return { jobId, savePath };
+  return { jobId, savePath, finished };
 }
 async function dispatchScheduledTaskToExtension(task, run) {
   const action = String(task.triggerAction || "start_flywheel_task");
@@ -7176,27 +7585,7 @@ async function dispatchScheduledTaskToExtension(task, run) {
   });
 }
 function initializeScheduledTaskRuntime() {
-  try {
-    scheduledTaskStore = new ScheduledTaskStore({
-      filePath: SCHEDULED_TASKS_STORE_PATH,
-      maxRuns: SCHEDULED_MAX_RUNS_PER_TASK
-    });
-  } catch (error) {
-    console.error(`Failed to load scheduled task store: ${error.message}`);
-    try {
-      if (fs.existsSync(SCHEDULED_TASKS_STORE_PATH)) {
-        const backupPath = `${SCHEDULED_TASKS_STORE_PATH}.corrupt-${Date.now()}`;
-        fs.renameSync(SCHEDULED_TASKS_STORE_PATH, backupPath);
-        console.error(`Corrupted scheduled task file moved to: ${backupPath}`);
-      }
-    } catch (backupError) {
-      console.error(`Failed to back up scheduled task store: ${backupError.message}`);
-    }
-    scheduledTaskStore = new ScheduledTaskStore({
-      filePath: SCHEDULED_TASKS_STORE_PATH,
-      maxRuns: SCHEDULED_MAX_RUNS_PER_TASK
-    });
-  }
+  scheduledTaskStore = openScheduledTaskStore({ filePath: SCHEDULED_TASKS_STORE_PATH, maxRuns: SCHEDULED_MAX_RUNS_PER_TASK });
   scheduledTaskScheduler = new ScheduledTaskScheduler({
     store: scheduledTaskStore,
     dispatchTask: dispatchScheduledTaskToExtension,
@@ -7205,6 +7594,8 @@ function initializeScheduledTaskRuntime() {
   });
   scheduledTaskScheduler.start();
   console.log(`\u267B\uFE0F Restored scheduled flywheel tasks: ${scheduledTaskStore.list().length}`);
+  monitorRuntime = createMonitorRuntime({ dataDir: JOBS_DIR, startBatch: startBatchJob, trace: traceBridgeEvent });
+  monitorRuntime.start();
 }
 function countActiveTasks() {
   const jobs = [...asyncJobs.values()].filter((job) => job?.status === "running" && Number(job.startTime) >= SERVICE_STARTED_AT);
@@ -7235,6 +7626,7 @@ function gracefulShutdown(reason) {
     cleanupTimer = null;
   }
   scheduledTaskScheduler?.stop();
+  monitorRuntime?.stop();
   try {
     if (extensionSocket && extensionSocket.readyState === 1) {
       extensionSocket.close(1001, "service_shutdown");
@@ -7693,6 +8085,7 @@ var server = http.createServer(async (req, res) => {
       extensionConnected: isExtensionConnected(),
       activeTasks: countActiveTasks(),
       userAction: findUserAction(pendingRequests.values()),
+      monitors: monitorRuntime.summary(),
       lastConnectedBrowser: lastBrowserConnection?.browser || null,
       lastConnectedProfile: lastBrowserConnection?.profileId || null,
       extensionOnboarding: loadOnboardingState(),
@@ -7801,6 +8194,7 @@ var server = http.createServer(async (req, res) => {
       return sendJson(res, { error: error.message, code: "SCHEDULED_TASK_DELETE_FAILED" }, 500);
     }
   }
+  if (await monitorRuntime.handleRequest(req, res, { pathname: requestUrl.pathname, readJsonBody, sendJson })) return;
   if (req.method === "GET" && req.url === "/collect-stats") {
     const connection = getOpenExtensionConnection();
     if (!connection) return sendJson(res, { error: "Browser extension is not connected" }, 503);
@@ -7857,7 +8251,10 @@ var server = http.createServer(async (req, res) => {
         res.statusCode = 400;
         return res.end(JSON.stringify({ error: "Missing action" }));
       }
-      if (action === "batch_collect") return res.end(JSON.stringify({ success: true, ...startBatchJob(payload) }));
+      if (action === "batch_collect") {
+        const { jobId: jobId2, savePath } = startBatchJob(payload);
+        return res.end(JSON.stringify({ success: true, jobId: jobId2, savePath }));
+      }
       const jobId = `job-${Date.now()}-${requestIdCounter++}`;
       const connection = await traceExtensionConnection(action, jobId + ":a1");
       if (!connection.connected) {

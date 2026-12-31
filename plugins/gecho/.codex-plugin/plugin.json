@@ -1,6 +1,6 @@
 {
   "name": "gecho",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Gecho：在 Agent 对话里用你自己的浏览器采集 TikTok、X、YouTube Shorts、Amazon 等平台的数据，自带工作台和本机 Bridge。",
   "author": {
     "name": "Gecho AI"

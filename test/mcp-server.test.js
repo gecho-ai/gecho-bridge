@@ -84,7 +84,7 @@ test("serves the workbench page and attaches it to the tools that need it", asyn
     const { tools } = await client.listTools();
     const withPage = tools.filter((tool) => tool._meta?.ui?.resourceUri === "ui://gecho/workbench.html").map((tool) => tool.name);
     assert.deepEqual(withPage.sort(), [
-      "open_gecho", "gecho_login", "gecho_auth_status", "tiktok_insight",
+      "open_gecho", "gecho_login", "gecho_auth_status", "tiktok_insight", "create_monitor", "list_monitors",
       "tiktok_search", "tiktok_influencer", "tiktok_shop_search", "x_search", "youtube_shorts_search", "facebook_reels_search",
       "amazon_search", "amazon_reviews", "ecommerce_search", "ecommerce_reviews", "community_collect", "market_discovery"
     ].sort());
@@ -94,6 +94,8 @@ test("serves the workbench page and attaches it to the tools that need it", asyn
     assert.equal(resources[0].uri, "ui://gecho/workbench.html");
     const { contents } = await client.readResource({ uri: "ui://gecho/workbench.html" });
     assert.equal(contents[0].mimeType, "text/html;profile=mcp-app");
+    assert.ok(contents[0]._meta.ui.csp.resourceDomains.every((domain) => /^https:\/\/[a-z0-9*.-]+$/.test(domain)));
+    assert.equal(contents[0]._meta.ui.csp.connectDomains, undefined, "the page cannot send requests");
     // 页面调用的工具都必须存在。
     const called = [...contents[0].text.matchAll(/(?:name: |tool: |(?:callTool|runTool)\()"([a-z_]+)"/g)].map((match) => match[1]);
     assert.ok(["tiktok_search", "check_insight_status", "get_result", "save_selection"].every((name) => called.includes(name)));

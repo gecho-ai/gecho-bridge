@@ -1,6 +1,6 @@
 ---
 name: gecho
-description: 用 Gecho 在用户自己的浏览器里采集 TikTok、TikTok Shop、X、YouTube Shorts、Facebook Reels、Amazon、Shopee、Ozon、Etsy、淘宝、1688、Reddit 等平台的数据，并筛选、对比和分析结果。用户提到选品、竞品、达人、爆款视频、商品评论、社媒搜索、价格或销量变化，或说“打开 Gecho”时使用。
+description: 用 Gecho 在用户自己的浏览器里采集 TikTok、TikTok Shop、X、YouTube Shorts、Facebook Reels、Amazon、Shopee、Ozon、Etsy、淘宝、1688、Reddit 等平台的数据，并筛选、对比和分析结果。用户提到选品、竞品、达人、爆款视频、商品评论、社媒搜索、价格或销量变化、每天监控，或说“打开 Gecho”时使用。
 ---
 
 # Gecho
@@ -26,6 +26,15 @@ description: 用 Gecho 在用户自己的浏览器里采集 TikTok、TikTok Shop
 - `get_result`：筛选、排序、翻页；需要摘要里没有的字段时传 `fields`。
 - `compare_results`：和条件相同的上一次采集对比。
 - 用户说“分析我选的”：`get_result` 传 `selectionId: "latest"`，只分析勾选的内容。
+
+## 持续关注
+
+用户要“每天看看”“有变化告诉我”时用 `create_monitor`，先确认目标和时间。到时间会打开用户的浏览器采集，并和上一次对比。
+
+- 首次采集只作为对比基准；用户想马上开始，用 `update_monitor` 的 `run`。
+- 问“有什么变化”时用 `list_monitors`，不要重新采集。
+- 变化不会主动推送，用户下次打开 Gecho 或询问时才能看到，要如实说明。
+- 删除前先向用户确认。
 
 ## 规则
 

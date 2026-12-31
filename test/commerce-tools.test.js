@@ -26,18 +26,18 @@ const PUBLISHED_TOOLS = [
   "ecommerce_search", "ecommerce_product", "ecommerce_reviews", "community_collect", "website_insight", "market_discovery", "batch_collect"
 ];
 
-test("published tool names stay, with only the workbench and result tools added", () => {
+test("published tool names stay, with only the workbench, result and monitor tools added", () => {
   const names = listTools().map(({ name }) => name);
-  assert.deepEqual([...names].sort(), [...PUBLISHED_TOOLS, "open_gecho", "gecho_login", "gecho_auth_status", "get_result", "list_results", "compare_results", "save_selection"].sort());
+  assert.deepEqual([...names].sort(), [...PUBLISHED_TOOLS, "open_gecho", "gecho_login", "gecho_auth_status", "get_result", "list_results", "compare_results", "save_selection", "create_monitor", "list_monitors", "update_monitor"].sort());
   assert.equal(listTools({ pages: false }).some(({ name }) => ["gecho_auth_status", "save_selection"].includes(name)), false);
 });
 
 test("every tool has a title and honest behaviour hints", () => {
   for (const { name, title, annotations } of listTools()) {
     assert.ok(title, name);
-    const readOnly = ["open_gecho", "gecho_login", "gecho_auth_status", "check_insight_status", "get_result", "list_results", "compare_results"].includes(name);
+    const readOnly = ["open_gecho", "gecho_login", "gecho_auth_status", "check_insight_status", "get_result", "list_results", "compare_results", "list_monitors"].includes(name);
     assert.equal(annotations.readOnlyHint, readOnly, name);
-    assert.equal(annotations.destructiveHint, false, name);
+    assert.equal(annotations.destructiveHint, name === "update_monitor", "only deleting a monitor cannot be undone");
   }
 });
 

@@ -8,6 +8,7 @@ const { COMMUNITY_TOOLS } = require("../../community-tools");
 const { WEBSITE_TOOLS } = require("../../website-tools");
 const { DISCOVERY_TOOLS } = require("../../discovery-tools");
 const { BATCH_TOOLS } = require("../../batch-collect");
+const { MONITOR_TOOLS } = require("../monitors/tools");
 const { RESULT_TOOLS } = require("../results/tools");
 
 const WORKBENCH_URI = "ui://gecho/workbench.html";
@@ -260,15 +261,21 @@ const TITLES = {
   get_result: "读取采集结果",
   list_results: "最近的采集结果",
   compare_results: "对比两次采集",
-  save_selection: "保存勾选"
+  save_selection: "保存勾选",
+  create_monitor: "新建监控",
+  list_monitors: "查看监控",
+  update_monitor: "管理监控"
 };
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 // 采集会打开用户的浏览器并写本地文件，不能标成只读。
 const COLLECTS = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
-const READ_ONLY_TOOLS = new Set(["open_gecho", "gecho_login", "gecho_auth_status", "check_insight_status", "get_result", "list_results", "compare_results"]);
+const READ_ONLY_TOOLS = new Set(["open_gecho", "gecho_login", "gecho_auth_status", "check_insight_status", "get_result", "list_results", "compare_results", "list_monitors"]);
 // 只写本机的勾选记录，不访问网页。
 const LOCAL_WRITE = { ...COLLECTS, openWorldHint: false };
+
+const BEHAVIOURS = { save_selection: LOCAL_WRITE, update_monitor: { ...COLLECTS, destructiveHint: true } };
+const behaviourOf = (name) => (READ_ONLY_TOOLS.has(name) ? READ_ONLY : BEHAVIOURS[name] || COLLECTS);
 
 const PAGE = { resourceUri: WORKBENCH_URI };
 // 返回一组条目的采集工具，共用同一个结果页。
@@ -288,7 +295,10 @@ const TOOL_META = {
   get_result: { ui: { visibility: ["model", "app"] } },
   list_results: { ui: { visibility: ["model", "app"] } },
   compare_results: { ui: { visibility: ["model", "app"] } },
-  save_selection: { ui: { visibility: ["app"] } }
+  save_selection: { ui: { visibility: ["app"] } },
+  create_monitor: { ui: PAGE },
+  list_monitors: { ui: PAGE },
+  update_monitor: { ui: { visibility: ["model", "app"] } }
 };
 
 const TOOLS = [
@@ -299,11 +309,12 @@ const TOOLS = [
   ...WEBSITE_TOOLS,
   ...DISCOVERY_TOOLS,
   ...BATCH_TOOLS,
-  ...RESULT_TOOLS
+  ...RESULT_TOOLS,
+  ...MONITOR_TOOLS
 ].map((tool) => ({
   ...tool,
   title: TITLES[tool.name],
-  annotations: READ_ONLY_TOOLS.has(tool.name) ? READ_ONLY : tool.name === "save_selection" ? LOCAL_WRITE : COLLECTS,
+  annotations: behaviourOf(tool.name),
   ...(TOOL_META[tool.name] ? { _meta: TOOL_META[tool.name] } : {})
 }));
 

@@ -25,7 +25,10 @@ const KIND_METRICS = {
 
 const isPresent = (value) => value !== undefined && value !== null && value !== "";
 const pick = (item, names) => item[names.find((name) => isPresent(item[name]))];
-const toText = (value, max) => (isPresent(value) && typeof value !== "object" ? String(value).replace(/\s+/g, " ").trim().slice(0, max) : "");
+/** X 返回的正文带有这三种转义。 */
+const HTML_ENTITIES = { "&lt;": "<", "&gt;": ">", "&amp;": "&" };
+const toText = (value, max) => (isPresent(value) && typeof value !== "object"
+  ? String(value).replace(/&(?:lt|gt|amp);/g, (entity) => HTML_ENTITIES[entity]).replace(/\s+/g, " ").trim().slice(0, max) : "");
 const toUrl = (value) => (typeof value === "string" && /^https?:\/\//i.test(value) ? value : "");
 
 function toNumber(value) {

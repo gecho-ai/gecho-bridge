@@ -30,9 +30,11 @@ function getPublicScheduledTask(task) {
 }
 
 class ScheduledTaskStore {
-  constructor({ filePath, maxRuns = 100, now = Date.now, idFactory } = {}) {
+  /** normalize 决定任务的内容；默认是官网的飞轮任务，本地监控传入自己的校验。 */
+  constructor({ filePath, maxRuns = 100, now = Date.now, idFactory, normalize = normalizeScheduledTask } = {}) {
     if (!filePath) throw new Error("filePath is required");
     this.filePath = filePath;
+    this.normalize = normalize;
     this.maxRuns = Math.max(1, Number(maxRuns) || 100);
     this.now = typeof now === "function" ? now : Date.now;
     this.idFactory = typeof idFactory === "function"
@@ -68,7 +70,7 @@ class ScheduledTaskStore {
   }
 
   restoreTask(saved, id) {
-    const normalized = normalizeScheduledTask(
+    const normalized = this.normalize(
       { ...saved, enabled: false },
       { nowMs: this.now() }
     );
@@ -132,7 +134,7 @@ class ScheduledTaskStore {
   }
 
   create(input, nowMs = this.now()) {
-    const normalized = normalizeScheduledTask(input, { nowMs });
+    const normalized = this.normalize(input, { nowMs });
     if (this.findByTaskRef(normalized.taskRef)) {
       const error = new Error("A scheduled task with this taskRef already exists");
       error.code = "SCHEDULED_TASK_EXISTS";
@@ -181,7 +183,7 @@ class ScheduledTaskStore {
       schedule: patch.schedule === undefined ? current.schedule : patch.schedule,
       enabled: patch.enabled === undefined ? current.enabled : patch.enabled
     };
-    const normalized = normalizeScheduledTask(merged, { nowMs });
+    const normalized = this.normalize(merged, { nowMs });
     if (normalized.taskRef !== current.taskRef) {
       const other = this.findByTaskRef(normalized.taskRef);
       if (other && other.id !== current.id) {
@@ -262,7 +264,27 @@ class ScheduledTaskStore {
   }
 }
 
+/** 打开任务文件；文件损坏时改名留存，从空列表开始。 */
+function openScheduledTaskStore(options) {
+  try {
+    return new ScheduledTaskStore(options);
+  } catch (error) {
+    console.error(`Failed to load scheduled task store: ${error.message}`);
+    try {
+      if (fs.existsSync(options.filePath)) {
+        const backupPath = `${options.filePath}.corrupt-${Date.now()}`;
+        fs.renameSync(options.filePath, backupPath);
+        console.error(`Corrupted scheduled task file moved to: ${backupPath}`);
+      }
+    } catch (backupError) {
+      console.error(`Failed to back up scheduled task store: ${backupError.message}`);
+    }
+    return new ScheduledTaskStore(options);
+  }
+}
+
 module.exports = {
+  openScheduledTaskStore,
   ScheduledTaskStore,
   getPublicScheduledTask
 };

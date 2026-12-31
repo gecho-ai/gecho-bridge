@@ -227,4 +227,4 @@ const HANDLERS = { get_result: getResult, list_results: listRecent, compare_resu
 const isResultTool = (toolName) => Object.hasOwn(HANDLERS, toolName);
 const callResultTool = (toolName, args, dataDir) => HANDLERS[toolName](dataDir, args && typeof args === "object" ? args : {});
 
-module.exports = { DEFAULT_LIMIT, RESULT_TOOLS, callResultTool, collectionPage, isResultTool };
+module.exports = { DEFAULT_LIMIT, RESULT_TOOLS, callResultTool, collectionPage, describeChange, isResultTool };

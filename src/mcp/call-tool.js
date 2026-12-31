@@ -17,6 +17,7 @@ const { insightPage } = require("../tools/page-data");
 const { describeEntity, toEntity } = require("../results/entities");
 const { resultIdOf } = require("../results/store");
 const { DEFAULT_LIMIT, callResultTool, collectionPage, isResultTool } = require("../results/tools");
+const { callMonitorTool, isMonitorTool } = require("../monitors/tools");
 const { authStatus, login, loginBlock, openGecho } = require("./account");
 const { ensureServiceRunning, getServiceInfo, request } = require("../service/lifecycle");
 
@@ -428,6 +429,16 @@ async function useResults(toolName, args) {
   }
 }
 
+async function useMonitors(toolName, args) {
+  try {
+    // 监控复用批量采集的参数转换，写错的参数同样会被指出。
+    const toItems = (tool, targets, shared) => toBatchRequest({ tool, targets, args: shared }, toServiceRequest, argumentNames).params.items;
+    return await callMonitorTool(toolName, args, { toItems, argumentNames, send: (pathname, options) => withService(() => request(pathname, options)) });
+  } catch (error) {
+    return failure(`❌ ${error.message}`);
+  }
+}
+
 /** 打开工作台；带 resultId 时同时显示那次采集结果。 */
 async function openWorkbench(args) {
   const status = await openGecho();
@@ -444,6 +455,7 @@ async function callTool(toolName, args = {}, { onProgress } = {}) {
   if (isResultTool(toolName)) return useResults(toolName, args);
   if (toolName === "gecho_login") return login();
   if (toolName === "gecho_auth_status") return authStatus();
+  if (isMonitorTool(toolName)) return useMonitors(toolName, args);
   if (toolName === "check_insight_status") return checkJob(args);
   return collect(toolName, args, onProgress);
 }

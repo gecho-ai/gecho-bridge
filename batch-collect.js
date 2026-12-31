@@ -56,6 +56,9 @@ const BATCH_TOOLS = [
   }
 ];
 
+/** 工具允许的并行数量。 */
+const allowedConcurrency = (tool, concurrency) => (ONE_AT_A_TIME.has(tool) ? 1 : concurrency);
+
 const isBatchTool = (toolName) => toolName === "batch_collect";
 
 /**
@@ -85,7 +88,7 @@ function toBatchRequest(input, toRequest, argumentNames) {
   });
   return {
     action: "batch_collect",
-    params: { tool, items, concurrency: ONE_AT_A_TIME.has(tool) ? 1 : concurrency, ...(saveDir ? { save_dir: saveDir } : {}) }
+    params: { tool, items, concurrency: allowedConcurrency(tool, concurrency), ...(saveDir ? { save_dir: saveDir } : {}) }
   };
 }
 
@@ -179,4 +182,4 @@ function describeBatch(results, savePath) {
   return `${lines.join("\n")}\n${hints.length ? `\n${hints.join("")}` : ""}${savePath ? `\n📂 完整数据: ${savePath}\n` : ""}${results.some((item) => item.historyPath) ? "用 get_result 传结果编号读取单个目标的完整内容。\n" : ""}${samples.length ? `\n部分内容（已截断）：\n${samples.join("\n\n")}` : ""}`;
 }
 
-module.exports = { BATCH_TOOLS, isBatchTool, toBatchRequest, runBatch, toBatchItemResult, batchMeta, describeBatch };
+module.exports = { BATCH_TOOLS, allowedConcurrency, isBatchTool, toBatchRequest, runBatch, toBatchItemResult, batchMeta, describeBatch };

@@ -101,6 +101,13 @@ async function findNextStep({ info, auth, startError }) {
   return { code: "ready", message: "可以开始采集。某个平台需要登录或验证时，会在浏览器里提示。" };
 }
 
+/** 监控没有别的提醒渠道，打开 Gecho 时说明最近一天的情况。 */
+function describeMonitors(monitors) {
+  if (!monitors?.updated && !monitors?.failed) return "";
+  const parts = [monitors.updated && `${monitors.updated} 个有更新`, monitors.failed && `${monitors.failed} 个采集失败`].filter(Boolean);
+  return `监控：最近一天 ${parts.join("，")}，用 list_monitors 查看。\n`;
+}
+
 async function openGecho() {
   let startError = "";
   await ensureServiceRunning().catch((error) => { startError = error.message; });
@@ -118,8 +125,8 @@ async function openGecho() {
     bridge.online && `浏览器扩展${bridge.extensionConnected ? `已连接（${bridge.browser || "未知浏览器"}）` : "未连接"}`,
     bridge.extensionConnected && AUTH_LABEL[auth.state]
   ].filter(Boolean).join("，");
-  const text = `Gecho 工作台：${status}。\n下一步：${nextStep.message}${nextStep.url ? `\n${nextStep.url}` : ""}`;
-  return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge, auth, nextStep } };
+  const text = `Gecho 工作台：${status}。\n${describeMonitors(info?.monitors)}下一步：${nextStep.message}${nextStep.url ? `\n${nextStep.url}` : ""}`;
+  return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge, auth, nextStep, monitors: info?.monitors || null } };
 }
 
 async function authStatus() {
