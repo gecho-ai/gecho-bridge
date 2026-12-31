@@ -6,7 +6,7 @@ const { COMMERCE_TOOLS, isCommerceTool, toCommerceRequest, getCommerceHomeUrl } 
 const { RETAIL_NAMES, REVIEW_NAMES } = require("../retail-platforms");
 const { COMMUNITY_TOOLS } = require("../community-tools");
 
-const mcpClientSource = fs.readFileSync(path.join(__dirname, "..", "mcp-client.js"), "utf8");
+const { listTools } = require("../src/tools/definitions");
 
 test("commerce platforms are a parameter of three tools", () => {
   assert.deepEqual(COMMERCE_TOOLS.map((tool) => tool.name), ["ecommerce_search", "ecommerce_product", "ecommerce_reviews"]);
@@ -19,9 +19,26 @@ test("commerce platforms are a parameter of three tools", () => {
   assert.equal(isCommerceTool("toString"), false);
 });
 
-test("the Bridge stays within 18 public tools", () => {
-  const listed = mcpClientSource.match(/^ {8}name: "/gm) || [];
-  assert.equal(listed.length + COMMERCE_TOOLS.length + COMMUNITY_TOOLS.length, 18);
+// 已发布的 Skill 和用户配置依赖这些名字，不能改名或删除。
+const PUBLISHED_TOOLS = [
+  "tiktok_search", "tiktok_insight", "check_insight_status", "tiktok_influencer", "tiktok_shop_search", "tiktok_product", "tiktok_video",
+  "x_search", "x_post_detail", "youtube_shorts_search", "facebook_reels_search", "amazon_search", "amazon_product", "amazon_reviews",
+  "ecommerce_search", "ecommerce_product", "ecommerce_reviews", "community_collect", "website_insight", "market_discovery", "batch_collect"
+];
+
+test("published tool names stay, with only the workbench tools added", () => {
+  const names = listTools().map(({ name }) => name);
+  assert.deepEqual([...names].sort(), [...PUBLISHED_TOOLS, "open_gecho", "gecho_login", "gecho_auth_status"].sort());
+  assert.equal(listTools({ pages: false }).some(({ name }) => name === "gecho_auth_status"), false);
+});
+
+test("every tool has a title and honest behaviour hints", () => {
+  for (const { name, title, annotations } of listTools()) {
+    assert.ok(title, name);
+    const readOnly = ["open_gecho", "gecho_login", "gecho_auth_status", "check_insight_status"].includes(name);
+    assert.equal(annotations.readOnlyHint, readOnly, name);
+    assert.equal(annotations.destructiveHint, false, name);
+  }
 });
 
 test("tool calls map to extension actions", () => {

@@ -6,6 +6,8 @@ const { test } = require("node:test");
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
 
+const { toolNames } = require("../src/tools/definitions");
+
 const root = path.resolve(__dirname, "..");
 const read = (...parts) => fs.readFileSync(path.join(root, ...parts), "utf8");
 const readJson = (...parts) => JSON.parse(read(...parts));
@@ -30,7 +32,7 @@ test("plugin MCP config launches the bundled server in stdio mode", () => {
 });
 
 test("committed plugin bundle is up to date with the workbench page", () => {
-  assert.equal(read("plugins", "gecho", "server", "workbench.html"), read("mcp-app", "workbench.html"),
+  assert.equal(read("plugins", "gecho", "server", "workbench.html"), read("src", "ui", "workbench.html"),
     "run `npm run build:mcp-app-plugin`");
 });
 
@@ -43,12 +45,12 @@ test("bundled server runs from a copy without node_modules", async () => {
       command: process.execPath,
       args: [path.join(dir, "gecho", "server", "mcp-app.cjs"), "--stdio"],
       cwd: dir,
+      env: { ...process.env, GECHO_BRIDGE_URL: "http://127.0.0.1:9" }, // 不启动 Bridge
     }));
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((tool) => tool.name),
-      ["open_gecho", "gecho_tiktok_search", "gecho_tiktok_insight", "gecho_insight_status", "gecho_auth_status", "gecho_login"]);
+    assert.deepEqual(tools.map((tool) => tool.name), toolNames);
     const { contents } = await client.readResource({ uri: "ui://gecho/workbench.html" });
-    assert.match(contents[0].text, /gecho_tiktok_search/);
+    assert.match(contents[0].text, /tiktok_search/);
   } finally {
     await client.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -68,7 +70,7 @@ test("DeepSeek Harness bundle spawns its bundled server over stdio", async () =>
   assert.equal(GECHO_SERVICE, "gecho");
   assert.equal(SERVER_PATH, path.join(root, "plugins", "dsh-gecho", "server", "mcp-app.cjs"));
   assert.ok(fs.existsSync(SERVER_PATH));
-  assert.equal(read("plugins", "dsh-gecho", "server", "workbench.html"), read("mcp-app", "workbench.html"));
+  assert.equal(read("plugins", "dsh-gecho", "server", "workbench.html"), read("src", "ui", "workbench.html"));
 });
 
 test("DeepSeek Harness panel backend serves the view and runs tools behind the connection gate", async () => {
@@ -101,7 +103,7 @@ test("DeepSeek Harness panel backend serves the view and runs tools behind the c
   const view = await allowed("GET", "/gecho/view");
   assert.equal(view.statusCode, 200);
   assert.match(view.headers["content-type"], /text\/html/);
-  assert.match(view.body, /gecho_tiktok_search/);
+  assert.match(view.body, /tiktok_search/);
 
   const call = await allowed("POST", "/gecho/tools/call", { name: "open_gecho", arguments: {} });
   assert.equal(call.statusCode, 200);

@@ -39,6 +39,9 @@ async function build() {
     outfile: path.join(distDir, "server.cjs")
   });
 
+  // 工作台页面由 MCP 服务按所在目录读取。
+  fs.copyFileSync(path.join(projectRoot, "src", "ui", "workbench.html"), path.join(distDir, "workbench.html"));
+
   // Keep the generated files directly executable for local verification.
   fs.chmodSync(path.join(distDir, "mcp-client.cjs"), 0o755);
   fs.chmodSync(path.join(distDir, "server.cjs"), 0o755);

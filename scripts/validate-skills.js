@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { toolNames } = require("../src/tools/definitions");
 
 const projectRoot = path.resolve(__dirname, "..");
 const packageJson = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
@@ -311,23 +312,8 @@ function validateBilingualParity(englishSkills, chineseSkills) {
 }
 
 function validateBridgeToolList() {
-  const clientPath = path.join(projectRoot, "mcp-client.js");
-  const client = fs.readFileSync(clientPath, "utf8");
-  const supportedMatch = client.match(/const SUPPORTED_TOOL_NAMES = new Set\(\[([\s\S]*?)\]\);/);
-  if (!supportedMatch) {
-    addError("mcp-client.js: cannot find SUPPORTED_TOOL_NAMES");
-    return;
-  }
-  const supportedTools = [...supportedMatch[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-  const listStart = client.indexOf("server.setRequestHandler(ListToolsRequestSchema");
-  const listEnd = client.indexOf("// 2. 转发工具请求到 Service 层");
-  const listBlock = client.slice(listStart, listEnd);
-  const publicTools = [...listBlock.matchAll(/name:\s*"([^"]+)"/g)].map((match) => match[1]);
-  const expectedPublic = sorted([...new Set([...supportedTools, "check_insight_status"])]);
-  const actualPublic = sorted([...new Set(publicTools)]);
-  if (JSON.stringify(expectedPublic) !== JSON.stringify(actualPublic)) {
-    addError(`mcp-client.js: public tools=${actualPublic.join(",")} expected=${expectedPublic.join(",")}`);
-  }
+  const missing = [...new Set(Object.values(expectedToolsBySkill).flat())].filter((name) => !toolNames.includes(name));
+  if (missing.length) addError(`src/tools/definitions.js: missing tools=${missing.join(",")}`);
 }
 
 function main() {

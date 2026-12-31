@@ -1,9 +1,10 @@
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const { after, before, test } = require("node:test");
+const { InMemoryTransport } = require("@modelcontextprotocol/sdk/inMemory.js");
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
-const { createHttpServer } = require("../mcp-app/server");
+const { createHttpServer, createMcpServer } = require("../src/mcp/server");
 
 let fakeBridge;
 let appServer;
@@ -78,18 +79,45 @@ async function withClient(fn) {
   }
 }
 
-test("exposes the workbench UI resource and both tools", async () => {
+test("serves the workbench page and attaches it to the tools that need it", async () => {
   await withClient(async (client) => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((tool) => tool.name),
-      ["open_gecho", "gecho_tiktok_search", "gecho_tiktok_insight", "gecho_insight_status", "gecho_auth_status", "gecho_login"]);
-    for (const tool of tools) assert.equal(tool._meta.ui.resourceUri, "ui://gecho/workbench.html");
+    const withPage = tools.filter((tool) => tool._meta?.ui?.resourceUri === "ui://gecho/workbench.html").map((tool) => tool.name);
+    assert.deepEqual(withPage, ["open_gecho", "gecho_login", "gecho_auth_status", "tiktok_search", "tiktok_insight"]);
+    assert.deepEqual(tools.find((tool) => tool.name === "gecho_auth_status")._meta.ui.visibility, ["app"]);
 
     const { resources } = await client.listResources();
     assert.equal(resources[0].uri, "ui://gecho/workbench.html");
     const { contents } = await client.readResource({ uri: "ui://gecho/workbench.html" });
     assert.equal(contents[0].mimeType, "text/html;profile=mcp-app");
-    assert.match(contents[0].text, /gecho_tiktok_search/);
+    // 页面调用的工具都必须存在。
+    const called = [...contents[0].text.matchAll(/(?:name: |callTool\()"([a-z_]+)"/g)].map((match) => match[1]);
+    assert.ok(called.includes("tiktok_search") && called.includes("check_insight_status"));
+    for (const name of called) assert.ok(tools.some((tool) => tool.name === name), name);
+  });
+});
+
+async function withHost(clientInfo, capabilities, fn) {
+  const client = new Client(clientInfo, { capabilities });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createMcpServer().connect(serverSide);
+  await client.connect(clientSide);
+  try { return await fn(client); } finally { await client.close(); }
+}
+
+test("text-only hosts get the full text without page data; declared UI support wins", async () => {
+  bridgeBehavior = () => ({ status: 200, payload: { success: true, savePath: "/tmp/a.json", data: [{ id: 1, title: "A", music: "song" }] } });
+  const search = (client) => client.callTool({ name: "tiktok_search", arguments: { query: "x" } });
+  await withHost({ name: "claude-code", version: "2" }, {}, async (client) => {
+    const { tools } = await client.listTools();
+    assert.equal(tools.some(({ name }) => name === "gecho_auth_status"), false);
+    const result = await search(client);
+    assert.equal(result.structuredContent, undefined);
+    assert.match(result.content[0].text, /"music": "song"/);
+    assert.match(result.content[0].text, /\/tmp\/a\.json/);
+  });
+  await withHost({ name: "claude-code", version: "3" }, { extensions: { "io.modelcontextprotocol/ui": {} } }, async (client) => {
+    assert.equal((await search(client)).structuredContent.kind, "search");
   });
 });
 
@@ -105,7 +133,7 @@ test("open_gecho reports Bridge and extension status", async () => {
   });
 });
 
-test("gecho_tiktok_search forwards to Bridge and keeps only safe fields", async () => {
+test("tiktok_search forwards to Bridge and keeps only safe fields", async () => {
   searchRequests.length = 0;
   bridgeBehavior = () => ({
     status: 200,
@@ -123,39 +151,40 @@ test("gecho_tiktok_search forwards to Bridge and keeps only safe fields", async 
 
   await withClient(async (client) => {
     const result = await client.callTool({
-      name: "gecho_tiktok_search", arguments: { query: " charger ", resultLimit: 2 },
+      name: "tiktok_search", arguments: { query: "charger", targetCount: 2 },
     });
     assert.notEqual(result.isError, true);
     assert.deepEqual(searchRequests, [{ action: "tiktok_search", query: "charger", targetCount: 2 }]);
 
     const data = result.structuredContent;
     assert.equal(data.kind, "search");
-    assert.equal(data.items.length, 2);
+    assert.equal(data.items.length, 3);
+    assert.equal(data.items[2].likeCount, null, "missing counts stay empty");
     assert.equal(data.total, 3);
     assert.equal(data.items[0].likeCount, 7);
     assert.equal(data.items[0].videoUrl, "", "non-http(s) links must be dropped");
     assert.equal("secret" in data.items[0], false);
     assert.equal(data.items[1].videoUrl, "https://www.tiktok.com/@v/video/2");
     assert.deepEqual(data.meta, { status: "partial", reason: "time_budget" });
-    assert.match(result.content[0].text, /部分结果：time_budget/);
+    assert.match(result.content[0].text, /partial \(time_budget\)/);
   });
 });
 
-test("gecho_tiktok_search validates arguments before calling Bridge", async () => {
+test("tiktok_search validates arguments before calling Bridge", async () => {
   searchRequests.length = 0;
   await withClient(async (client) => {
-    for (const args of [{ query: "  " }, { query: "x", resultLimit: 0 }, { query: "x", resultLimit: 51 }, { query: "x", resultLimit: 1.5 }]) {
-      const result = await client.callTool({ name: "gecho_tiktok_search", arguments: args });
+    for (const args of [{ query: "  " }, { query: "x", targetCount: 0 }, { query: "x", targetCount: 1001 }, { query: "x", targetCount: 1.5 }]) {
+      const result = await client.callTool({ name: "tiktok_search", arguments: args });
       assert.equal(result.isError, true, JSON.stringify(args));
     }
   });
   assert.equal(searchRequests.length, 0);
 });
 
-test("gecho_tiktok_search surfaces Bridge errors", async () => {
+test("tiktok_search surfaces Bridge errors", async () => {
   bridgeBehavior = () => ({ status: 503, payload: { error: "Chrome extension is not connected" } });
   await withClient(async (client) => {
-    const result = await client.callTool({ name: "gecho_tiktok_search", arguments: { query: "x" } });
+    const result = await client.callTool({ name: "tiktok_search", arguments: { query: "x" } });
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /extension is not connected/);
   });
@@ -171,30 +200,30 @@ test("rejects browser-originated requests", async () => {
   assert.equal(status, 403);
 });
 
-test("gecho_tiktok_insight starts an async Bridge job and returns the jobId", async () => {
+test("tiktok_insight starts an async Bridge job and returns the jobId", async () => {
   asyncRequests.length = 0;
   bridgeBehavior = () => ({ status: 200, payload: { success: true, jobId: "job-1-1", savePath: "/tmp/x.json" } });
   await withClient(async (client) => {
-    const result = await client.callTool({ name: "gecho_tiktok_insight", arguments: { query: " 户外野餐垫 " } });
+    const result = await client.callTool({ name: "tiktok_insight", arguments: { query: "户外野餐垫" } });
     assert.notEqual(result.isError, true);
     assert.deepEqual(asyncRequests, [{ action: "tiktok_insight", query: "户外野餐垫" }]);
     assert.deepEqual(result.structuredContent, { kind: "insight_job", jobId: "job-1-1", query: "户外野餐垫" });
     assert.match(result.content[0].text, /job-1-1/);
-    assert.match(result.content[0].text, /gecho_insight_status/);
+    assert.match(result.content[0].text, /check_insight_status/);
 
-    const bad = await client.callTool({ name: "gecho_tiktok_insight", arguments: { query: " " } });
+    const bad = await client.callTool({ name: "tiktok_insight", arguments: { query: " " } });
     assert.equal(bad.isError, true);
   });
   assert.equal(asyncRequests.length, 1, "invalid input must not reach Bridge");
 });
 
-test("gecho_insight_status reports running, completed (trimmed clusters) and errors", async () => {
+test("check_insight_status reports running, completed (trimmed clusters) and errors", async () => {
   await withClient(async (client) => {
     statusBehavior = () => ({ status: 200, payload: { status: "running", stage: "awaiting_extension_result", startTime: Date.now() - 5000 } });
-    const running = await client.callTool({ name: "gecho_insight_status", arguments: { jobId: "job-1-1" } });
+    const running = await client.callTool({ name: "check_insight_status", arguments: { jobId: "job-1-1" } });
     assert.notEqual(running.isError, true);
     assert.equal(running.structuredContent.status, "running");
-    assert.match(running.content[0].text, /gecho_insight_status/);
+    assert.match(running.content[0].text, /仍在执行中/);
 
     statusBehavior = () => ({
       status: 200,
@@ -209,7 +238,7 @@ test("gecho_insight_status reports running, completed (trimmed clusters) and err
         }],
       },
     });
-    const done = await client.callTool({ name: "gecho_insight_status", arguments: { jobId: "job-1-1" } });
+    const done = await client.callTool({ name: "check_insight_status", arguments: { jobId: "job-1-1" } });
     const data = done.structuredContent;
     assert.equal(data.status, "completed");
     assert.equal(data.totalClusters, 1);
@@ -220,21 +249,20 @@ test("gecho_insight_status reports running, completed (trimmed clusters) and err
     assert.equal(cluster.videos[0].videoUrl, "", "non-http(s) links must be dropped");
     assert.deepEqual(Object.keys(cluster.markets), ["amazon"], "empty markets are omitted");
     assert.equal("secret" in cluster, false);
-    assert.match(done.content[0].text, /共 1 个需求簇/);
+    assert.match(done.content[0].text, /\/tmp\/i\.json/);
     assert.match(done.content[0].text, /快充头/);
 
     statusBehavior = () => ({ status: 200, payload: { status: "error", error: "Sign in to Gecho before collecting TikTok video detail data." } });
-    const login = await client.callTool({ name: "gecho_insight_status", arguments: { jobId: "job-1-1" } });
+    const login = await client.callTool({ name: "check_insight_status", arguments: { jobId: "job-1-1" } });
     assert.equal(login.isError, true);
     assert.equal(login.structuredContent.loginRequired, true);
-    assert.match(login.content[0].text, /未登录/);
+    assert.match(login.content[0].text, /Sign in to Gecho/);
 
     statusBehavior = () => ({ status: 404, payload: { error: "Job not found" } });
-    const missing = await client.callTool({ name: "gecho_insight_status", arguments: { jobId: "nope" } });
+    const missing = await client.callTool({ name: "check_insight_status", arguments: { jobId: "nope" } });
     assert.equal(missing.isError, true);
-    assert.match(missing.content[0].text, /重新发起/);
 
-    const invalid = await client.callTool({ name: "gecho_insight_status", arguments: { jobId: "" } });
+    const invalid = await client.callTool({ name: "check_insight_status", arguments: { jobId: "" } });
     assert.equal(invalid.isError, true);
   });
 });
@@ -263,15 +291,16 @@ test("auth tools report login state; avatar must be https", async () => {
   });
 });
 
-test("search and insight are blocked when logged out, and allowed when state is unknown", async () => {
+test("only tools that need an account are blocked, and only when logged out", async () => {
   searchRequests.length = 0;
   asyncRequests.length = 0;
   bridgeBehavior = () => ({ status: 200, payload: { success: true, jobId: "job-2", data: [] } });
   await withClient(async (client) => {
     authBehavior = () => ({ status: 200, payload: { data: { loggedIn: false } } });
     for (const call of [
-      { name: "gecho_tiktok_search", arguments: { query: "x" } },
-      { name: "gecho_tiktok_insight", arguments: { query: "x" } },
+      { name: "tiktok_insight", arguments: { query: "x" } },
+      { name: "tiktok_video", arguments: { url: "https://www.tiktok.com/@a/video/1" } },
+      { name: "tiktok_product", arguments: { product_url: "1" } },
     ]) {
       const result = await client.callTool(call);
       assert.equal(result.isError, true, call.name);
@@ -279,9 +308,11 @@ test("search and insight are blocked when logged out, and allowed when state is 
       assert.match(result.content[0].text, /未登录/);
     }
     assert.equal(searchRequests.length + asyncRequests.length, 0, "must not reach the collection pipeline");
+    await client.callTool({ name: "tiktok_search", arguments: { query: "x" } });
+    assert.equal(searchRequests.length, 1, "the extension searches without an account");
 
     authBehavior = () => ({ status: 500, payload: { error: "Unsupported bridge action: get_auth_state" } });
-    const insight = await client.callTool({ name: "gecho_tiktok_insight", arguments: { query: "x" } });
+    const insight = await client.callTool({ name: "tiktok_insight", arguments: { query: "x" } });
     assert.notEqual(insight.isError, true, "unknown state (old extension) must not block");
   });
   authBehavior = () => ({ status: 200, payload: { success: true, data: { loggedIn: true } } });

@@ -329,7 +329,9 @@
     }
 
     // ---- 搜索结果 ----
-    function stat(label, value) { return el("span", "", `${label} ${fmt.format(value)}`); }
+    // 平台没有返回的数量显示为「—」，不当作 0。
+    function count(value) { return typeof value === "number" ? fmt.format(value) : "—"; }
+    function stat(label, value) { return el("span", "", `${label} ${count(value)}`); }
 
     function renderItems(items) {
       $("search-section").hidden = false;
@@ -369,7 +371,7 @@
           card.append(chips);
         }
         const markets = Object.entries(c.markets).map(([key, m]) =>
-          `${marketNames[key] || key} ${fmt.format(m.totalResults)} 个商品 · 均价 ${m.avgPrice.toFixed(1)}`);
+          `${marketNames[key] || key} ${fmt.format(m.totalResults)} 个商品 · 均价 ${typeof m.avgPrice === "number" ? m.avgPrice.toFixed(1) : "—"}`);
         if (markets.length) {
           const row = el("div", "market");
           for (const text of markets) row.append(el("span", "", text));
@@ -379,7 +381,7 @@
           const videos = el("div", "videos");
           for (const v of c.videos) {
             const row = el("div", "video");
-            row.append(el("span", "", `${v.title || "（无标题）"}　赞 ${fmt.format(v.likeCount)}`));
+            row.append(el("span", "", `${v.title || "（无标题）"}　赞 ${count(v.likeCount)}`));
             if (v.videoUrl) {
               const open = el("button", "ghost small", "打开");
               open.type = "button";
@@ -413,7 +415,7 @@
       const tick = async () => {
         try {
           // render() 收到 insight 结果后会在状态终结时调用 stopPolling。
-          render(await request("tools/call", { name: "gecho_insight_status", arguments: { jobId } }));
+          render(await request("tools/call", { name: "check_insight_status", arguments: { jobId } }));
         } catch (error) {
           stopPolling();
           setInsightNote(`查询洞察进度失败：${error?.message || "未知错误"}`, true);
@@ -471,7 +473,7 @@
         const partial = data.meta?.status === "partial"
           ? `，部分结果${data.meta.reason ? `（${data.meta.reason}）` : ""}` : "";
         setNote(data.items.length
-          ? `「${data.query}」共 ${data.items.length} 条${partial}。`
+          ? `「${data.query}」共 ${data.total} 条${data.total > data.items.length ? `，这里显示前 ${data.items.length} 条` : ""}${partial}。`
           : `「${data.query}」没有找到结果。`);
       }
     }
@@ -490,7 +492,7 @@
       setBusy(true);
       setNote("正在通过你的浏览器采集，可能需要一两分钟…");
       try {
-        await callTool("gecho_tiktok_search", { query, resultLimit: Number($("limit").value) });
+        await callTool("tiktok_search", { query, targetCount: Number($("limit").value) });
       } catch (error) {
         setNote(`调用失败：${error?.message || "未知错误"}`, true);
       } finally {
@@ -505,7 +507,7 @@
       setInsightNote("正在启动洞察任务…");
       $("insight-cards").replaceChildren();
       try {
-        const result = await request("tools/call", { name: "gecho_tiktok_insight", arguments: { query } });
+        const result = await request("tools/call", { name: "tiktok_insight", arguments: { query } });
         if (result?.isError) {
           render(result);
           setInsightNote(textOf(result) || "启动洞察失败。", true);
