@@ -1628,8 +1628,8 @@ async function runBatchItem(jobId, index, { action, params }, slot) {
       params: { ...params, windowSlot: slot, collectLimitMs: JOB_COLLECT_LIMIT_MS },
       limitMs: JOB_COLLECT_LIMIT_MS + RESULT_GRACE_MS
     }));
-    if (!isHardActionResultFailure(result)) await keepHistory(action, params, result);
-    return toBatchItemResult(result);
+    const historyPath = isHardActionResultFailure(result) ? "" : await keepHistory(action, params, result);
+    return { ...toBatchItemResult(result), ...(historyPath ? { historyPath } : {}) };
   } finally {
     releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "batch_item_finished");
   }

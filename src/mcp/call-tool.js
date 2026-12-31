@@ -12,8 +12,11 @@ const { isBatchTool, toBatchRequest, describeBatch } = require("../../batch-coll
 const { userActionMessage } = require("../../user-action");
 const { partialHint } = require("../../partial-hint");
 const { withCheckedCounts } = require("../../collect-limits");
-const { argumentNames, requiredArguments, toolNames } = require("../tools/definitions");
-const { insightPage, searchPage } = require("../tools/page-data");
+const { LIST_TOOLS, argumentNames, requiredArguments, toolNames } = require("../tools/definitions");
+const { insightPage } = require("../tools/page-data");
+const { describeEntity, toEntity } = require("../results/entities");
+const { resultIdOf } = require("../results/store");
+const { DEFAULT_LIMIT, callResultTool, collectionPage, isResultTool } = require("../results/tools");
 const { authStatus, login, loginBlock, openGecho } = require("./account");
 const { ensureServiceRunning, getServiceInfo, request } = require("../service/lifecycle");
 
@@ -29,8 +32,25 @@ const SOCIAL_SEARCH_TOOLS = new Set(["youtube_shorts_search", "facebook_reels_se
 /** 没有存到指定位置，或没有存成功时说明原因。 */
 const saveWarningLine = (warning) => warning ? `⚠️ 保存提示: ${warning}\n` : "";
 
-/** 历次采集在同一个目录，需要对比变化时可以读取。 */
-const historyLine = (historyPath) => historyPath ? `🕘 本次与历次采集记录: ${path.dirname(historyPath)}\n` : "";
+/** 历次采集在同一个目录；有编号就可以继续读取和对比，不用重新采集。 */
+const historyLine = (historyPath) => historyPath
+  ? `🕘 本次与历次采集记录: ${path.dirname(historyPath)}\n🔖 结果编号: ${resultIdOf(historyPath)}（get_result 可筛选、排序、翻页和读取原始字段，compare_results 可和上次采集对比）\n`
+  : "";
+
+const hasNestedComments = (item) => Object.entries(item || {}).some(([name, value]) => /comment|repl/i.test(name) && Array.isArray(value) && value.length);
+
+/**
+ * 列表结果写成每条一行，其余字段用 get_result 读取。
+ * 没有编号、带评论正文或无法识别时返回空字符串，由调用方给出完整内容，不丢数据。
+ */
+function describeList(toolName, action, data, historyPath) {
+  if (!historyPath || !LIST_TOOLS.includes(toolName)) return "";
+  const shown = data.slice(0, DEFAULT_LIMIT);
+  const entities = shown.map((item, index) => toEntity(item, index, action));
+  if (!shown.length || entities.includes(null) || shown.some(hasNestedComments)) return "";
+  const rest = data.length - shown.length;
+  return `${entities.map(describeEntity).join("\n")}${rest > 0 ? `\n还有 ${rest} 条，用 get_result 传 offset=${shown.length} 继续读取。` : ""}`;
+}
 
 // JSON Schema 的 default 只是注解，宿主不保证回填；这里在转发前显式补齐默认，
 // 使省略参数的调用与工具 schema 声明的行为一致。旧调用只传 targetCount 时保持
@@ -325,7 +345,7 @@ function describeResult(toolName, serviceRequest, serviceResponse) {
     };
   }
 
-  const top20 = result.slice(0, 20);
+  const list = describeList(toolName, serviceRequest.action, result, serviceResponse.historyPath);
   return {
     content: [
       { 
@@ -333,21 +353,24 @@ function describeResult(toolName, serviceRequest, serviceResponse) {
         text: `✅ [${toolName}] 执行成功，共 ${result.length} 条数据。\n` +
               saveLine +
               actionResultMetaLine +
-              `以下是部分结果展示：\n` +
-              JSON.stringify(top20, null, 2) 
+              (list || `以下是部分结果展示：\n${JSON.stringify(result.slice(0, DEFAULT_LIMIT), null, 2)}`)
       }
     ]
   };
 }
 
 /** 有页面的工具附带页面数据。 */
-function pageData(toolName, args, serviceResponse) {
+function pageData(toolName, args, serviceRequest, serviceResponse) {
   if (serviceResponse.error || serviceResponse.success === false) return null;
   if (toolName === "tiktok_insight" && serviceResponse.jobId) {
     return { kind: "insight_job", jobId: String(serviceResponse.jobId), query: String(args.query) };
   }
-  if (toolName === "tiktok_search" && Array.isArray(serviceResponse.data)) {
-    return searchPage({ query: args.query, data: serviceResponse.data, meta: serviceResponse.meta, savePath: serviceResponse.savePath });
+  const { data, meta, historyPath } = serviceResponse;
+  if (LIST_TOOLS.includes(toolName) && Array.isArray(data)) {
+    return collectionPage({
+      resultId: resultIdOf(historyPath), action: serviceRequest.action, params: serviceRequest.params,
+      savedAt: new Date().toISOString(), data, meta
+    });
   }
   return null;
 }
@@ -384,7 +407,7 @@ async function collect(toolName, args, onProgress) {
       timeoutMs: COLLECT_TIMEOUT_MS
     }));
     const result = describeResult(toolName, serviceRequest, serviceResponse);
-    const page = result.isError ? null : pageData(toolName, args, serviceResponse);
+    const page = result.isError ? null : pageData(toolName, args, serviceRequest, serviceResponse);
     return page ? { ...result, structuredContent: page } : result;
   } catch (error) {
     return failure(`❌ 链路故障: ${error.message}`);
@@ -393,10 +416,32 @@ async function collect(toolName, args, onProgress) {
   }
 }
 
+/** 结果保存在 Bridge 的数据目录，由正在运行的服务告知位置。 */
+async function useResults(toolName, args) {
+  try {
+    await ensureServiceRunning();
+    const dataDir = (await getServiceInfo())?.dataDir;
+    if (!dataDir) throw new Error("无法确定采集结果的保存位置，请调用 open_gecho 检查 Bridge。");
+    return await callResultTool(toolName, args, dataDir);
+  } catch (error) {
+    return failure(`❌ ${error.message}`);
+  }
+}
+
+/** 打开工作台；带 resultId 时同时显示那次采集结果。 */
+async function openWorkbench(args) {
+  const status = await openGecho();
+  if (!args?.resultId) return status;
+  const result = await useResults("get_result", { resultId: args.resultId });
+  if (result.isError) return result;
+  return { content: [...result.content, ...status.content], structuredContent: { ...status.structuredContent, collection: result.structuredContent } };
+}
+
 /** 调用一个工具。只接受已公开的工具名，未公开的扩展动作不会被转发。 */
 async function callTool(toolName, args = {}, { onProgress } = {}) {
   if (!toolNames.includes(toolName)) throw new Error("Tool not found");
-  if (toolName === "open_gecho") return openGecho();
+  if (toolName === "open_gecho") return openWorkbench(args);
+  if (isResultTool(toolName)) return useResults(toolName, args);
   if (toolName === "gecho_login") return login();
   if (toolName === "gecho_auth_status") return authStatus();
   if (toolName === "check_insight_status") return checkJob(args);

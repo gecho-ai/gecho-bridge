@@ -116,8 +116,21 @@
     .video span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     body[data-mode="inline"] .video:nth-child(n+3) { display: none; }
 
+    .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .toolbar .group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .toolbar select { height: 26px; padding: 0 6px; font-size: 12px; border-radius: 8px; }
+    body[data-mode="fullscreen"] .toolbar select { height: 30px; }
+    #results li { display: flex; gap: 10px; }
+    #results li.picked { border-color: var(--accent); background: var(--accent-soft); }
+    #results input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); }
+    #results .entry { flex: 1; min-width: 0; }
+    .body { margin: 0 0 4px; font-size: 13px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+    .price { color: var(--ink); font-weight: 600; }
+    h3.sub { margin: 14px 0 0; font-size: 13px; font-weight: 600; }
+
     .more { margin-top: 8px; text-align: center; }
-    body[data-mode="fullscreen"] .more { display: none; }
+    body[data-mode="fullscreen"] .more[data-inline] { display: none; }
+    body[data-mode="inline"] #load-more { display: none; }
     .spin { animation: spin 1s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (max-width: 560px) { body[data-mode="fullscreen"] ol, body[data-mode="fullscreen"] #insight-cards { grid-template-columns: 1fr; } }
@@ -130,6 +143,7 @@
         <div class="brand"><svg class="logo" role="img" aria-label="Gecho" width="78" height="22" viewBox="0 0 78 22" fill="none" xmlns="http://www.w3.org/2000/svg"> <g clip-path="url(#clip0_2197_16064)"> <path fill-rule="evenodd" clip-rule="evenodd" d="M0.759766 8.17694C0.759766 7.79789 1.07426 7.49063 1.46221 7.49063H2.58613C4.91383 7.49063 6.8008 5.64694 6.8008 3.37263V2.20586C6.8008 1.82681 7.1153 1.51953 7.50325 1.51953H11.7179C12.1059 1.51953 12.4204 1.82681 12.4204 2.20586V3.37263C12.4204 8.67935 8.01743 12.9813 2.58613 12.9813H1.46221C1.07426 12.9813 0.759766 12.674 0.759766 12.2949V8.17694Z" fill="url(#paint0_linear_2197_16064)"/> <path fill-rule="evenodd" clip-rule="evenodd" d="M18.8127 12.4333C18.8127 12.8123 18.4982 13.1196 18.1102 13.1196H16.7053C14.3776 13.1196 12.4907 14.9633 12.4907 17.2376V18.4043C12.4907 18.7834 12.1762 19.0907 11.7882 19.0907H7.57352C7.18557 19.0907 6.87109 18.7834 6.87109 18.4043V17.2376C6.87109 11.9308 11.274 7.62891 16.7053 7.62891H18.1102C18.4982 7.62891 18.8127 7.93619 18.8127 8.31526V12.4333Z" fill="url(#paint1_linear_2197_16064)"/> <path d="M76.4064 11.8507C76.4064 12.7868 76.224 13.6014 75.8593 14.2943C75.4946 14.9751 74.9779 15.504 74.3092 15.8809C73.6406 16.2577 72.8503 16.4462 71.9385 16.4462C71.0389 16.4462 70.2487 16.2638 69.5679 15.8991C68.8992 15.5222 68.3825 14.9873 68.0178 14.2943C67.6531 13.6014 67.4707 12.7868 67.4707 11.8507C67.4707 10.9024 67.6531 10.0879 68.0178 9.40706C68.3947 8.72624 68.9174 8.20348 69.5861 7.83876C70.2669 7.46188 71.0511 7.27344 71.9385 7.27344C72.8382 7.27344 73.6223 7.46188 74.291 7.83876C74.9596 8.21563 75.4763 8.74448 75.8411 9.42529C76.2179 10.1061 76.4064 10.9146 76.4064 11.8507ZM71.9385 9.09704C71.2942 9.09704 70.7775 9.34019 70.3885 9.82649C70.0116 10.3128 69.8232 10.9875 69.8232 11.8507C69.8232 12.726 70.0055 13.4068 70.3702 13.8931C70.7471 14.3673 71.2699 14.6043 71.9385 14.6043C72.6072 14.6043 73.1239 14.3612 73.4886 13.8749C73.8655 13.3886 74.0539 12.7139 74.0539 11.8507C74.0539 10.9875 73.8655 10.3128 73.4886 9.82649C73.1117 9.34019 72.595 9.09704 71.9385 9.09704Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M65.5668 12.4875H63.2509V10.828C63.2509 10.2202 63.0867 9.78251 62.7585 9.51504C62.4424 9.23542 62.0351 9.09561 61.5367 9.09561C61.1112 9.09561 60.7282 9.17464 60.3878 9.33268C60.0474 9.49073 59.7556 9.67309 59.5125 9.87977L59.3848 8.01969C59.6766 7.83733 60.0352 7.66712 60.4607 7.50908C60.8984 7.35103 61.3908 7.27201 61.9379 7.27201C63.032 7.27201 63.9074 7.55771 64.5639 8.1291C65.2325 8.7005 65.5668 9.56367 65.5668 10.7186V12.4875ZM57.543 11.3569H59.8589V16.153C59.7617 16.1773 59.6158 16.2077 59.4213 16.2442C59.2389 16.2806 59.0322 16.2989 58.8013 16.2989C58.3757 16.2989 58.0597 16.2198 57.853 16.0618C57.6463 15.9037 57.543 15.6241 57.543 15.2229V11.3569ZM63.2509 11.3569L65.5668 11.3751V16.153C65.4696 16.1773 65.3237 16.2077 65.1292 16.2442C64.9468 16.2806 64.7462 16.2989 64.5274 16.2989C64.0897 16.2989 63.7675 16.2198 63.5609 16.0618C63.3542 15.9037 63.2509 15.6241 63.2509 15.2229V11.3569ZM59.8589 12.5422H57.543V4.31776C57.6402 4.28129 57.7861 4.2509 57.9806 4.22658C58.1752 4.19011 58.3818 4.17188 58.6007 4.17188C59.0383 4.17188 59.3544 4.2509 59.5489 4.40894C59.7556 4.55483 59.8589 4.83445 59.8589 5.2478V12.5422Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M53.1412 9.11528C52.4239 9.11528 51.816 9.35235 51.3176 9.82649C50.8313 10.3006 50.5881 10.9814 50.5881 11.8689C50.5881 12.7564 50.8252 13.4312 51.2993 13.8931C51.7735 14.3551 52.3874 14.5861 53.1412 14.5861C53.5667 14.5861 53.9375 14.5314 54.2536 14.422C54.5697 14.3004 54.8432 14.1728 55.0742 14.039C55.2566 14.1606 55.3964 14.3004 55.4936 14.4584C55.5909 14.6043 55.6395 14.7867 55.6395 15.0055C55.6395 15.4189 55.3903 15.7593 54.8918 16.0268C54.4055 16.2942 53.7551 16.4279 52.9406 16.4279C52.0166 16.4279 51.196 16.2577 50.4787 15.9173C49.7736 15.5769 49.2265 15.0724 48.8375 14.4037C48.4484 13.7229 48.2539 12.878 48.2539 11.8689C48.2539 10.8477 48.4606 9.99669 48.8739 9.31588C49.2994 8.63506 49.8648 8.12445 50.5699 7.78405C51.275 7.44364 52.0409 7.27344 52.8676 7.27344C53.6822 7.27344 54.3326 7.41933 54.8189 7.7111C55.3052 7.99072 55.5483 8.33721 55.5483 8.75056C55.5483 8.94508 55.4997 9.12136 55.4024 9.27941C55.3052 9.42529 55.1836 9.55295 55.0377 9.66236C54.8067 9.52863 54.5332 9.40706 54.2171 9.29764C53.9132 9.17607 53.5545 9.11528 53.1412 9.11528Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M39.955 13.0178L39.8456 11.3948L44.6964 10.6836C44.6599 10.2338 44.4836 9.84472 44.1675 9.51647C43.8514 9.17607 43.4016 9.00587 42.818 9.00587C42.198 9.00587 41.6874 9.21862 41.2862 9.64413C40.885 10.0696 40.6783 10.6775 40.6662 11.4677L40.7209 12.4525C40.8182 13.2062 41.1099 13.7655 41.5962 14.1302C42.0947 14.4828 42.7147 14.659 43.4563 14.659C43.9669 14.659 44.4411 14.5861 44.8787 14.4402C45.3164 14.2822 45.6629 14.118 45.9182 13.9478C46.0884 14.0451 46.2282 14.1788 46.3376 14.349C46.447 14.5192 46.5017 14.7016 46.5017 14.8961C46.5017 15.2122 46.3619 15.4918 46.0823 15.735C45.8027 15.966 45.4197 16.1422 44.9334 16.2638C44.4593 16.3854 43.9183 16.4462 43.3104 16.4462C42.3621 16.4462 41.5233 16.2699 40.7938 15.9173C40.0766 15.5648 39.5112 15.042 39.0979 14.349C38.6967 13.6439 38.4961 12.7807 38.4961 11.7595C38.4961 11.0058 38.6116 10.3493 38.8426 9.79001C39.0736 9.21862 39.3897 8.75056 39.7909 8.38584C40.192 8.00896 40.6479 7.72934 41.1586 7.54698C41.6813 7.36462 42.2345 7.27344 42.818 7.27344C43.6204 7.27344 44.3256 7.43756 44.9334 7.76581C45.5413 8.0819 46.0154 8.52565 46.3558 9.09704C46.6962 9.66844 46.8664 10.3249 46.8664 11.0665C46.8664 11.4069 46.7753 11.6623 46.5929 11.8325C46.4227 12.0027 46.1796 12.1121 45.8635 12.1607L39.955 13.0178Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> <path d="M36.6483 10.79V14.6378C36.6483 14.9418 36.5815 15.1788 36.4477 15.349C36.314 15.5071 36.1134 15.6591 35.8459 15.8049C35.5177 15.9873 35.0557 16.1393 34.46 16.2608C33.8643 16.3946 33.2686 16.4614 32.6729 16.4614C31.5301 16.4614 30.4967 16.2608 29.5727 15.8597C28.6609 15.4463 27.9436 14.8141 27.4209 13.9631C26.8981 13.0999 26.6367 11.9997 26.6367 10.6624C26.6367 9.37369 26.9042 8.29776 27.4391 7.43459C27.974 6.55926 28.6913 5.90276 29.591 5.46509C30.4906 5.02743 31.4875 4.80859 32.5817 4.80859C33.3111 4.80859 33.9494 4.88762 34.4965 5.04566C35.0435 5.19155 35.463 5.39823 35.7548 5.66569C36.0587 5.92099 36.2107 6.20669 36.2107 6.52278C36.2107 6.76593 36.1438 6.97869 36.0101 7.16105C35.8885 7.34341 35.7365 7.48322 35.5542 7.58048C35.2381 7.38596 34.849 7.19752 34.387 7.01516C33.9372 6.8328 33.3901 6.74162 32.7458 6.74162C32.0407 6.74162 31.4085 6.89358 30.8493 7.19752C30.3022 7.50145 29.8706 7.9452 29.5545 8.52875C29.2384 9.11231 29.0804 9.81744 29.0804 10.6441C29.0804 11.5316 29.2384 12.2611 29.5545 12.8325C29.8706 13.4039 30.3022 13.8294 30.8493 14.109C31.3963 14.3886 32.0164 14.5284 32.7093 14.5284C33.0619 14.5284 33.3841 14.498 33.6758 14.4372C33.9676 14.3643 34.1925 14.2914 34.3506 14.2184V11.7018H32.0164C31.9556 11.5924 31.9009 11.4587 31.8522 11.3006C31.8036 11.1426 31.7793 10.9663 31.7793 10.7718C31.7793 10.4557 31.8522 10.2186 31.9981 10.0606C32.1562 9.90254 32.3568 9.82351 32.5999 9.82351H35.6636C35.9675 9.82351 36.2046 9.90861 36.3748 10.0788C36.5571 10.249 36.6483 10.4861 36.6483 10.79Z" fill="currentColor" style="fill:currentColor;fill-opacity:1;"/> </g> <defs> <linearGradient id="paint0_linear_2197_16064" x1="6.59008" y1="1.51953" x2="6.59008" y2="12.9813" gradientUnits="userSpaceOnUse"> <stop stop-color="#90E4F8" style="stop-color:#90E4F8;stop-color:color(display-p3 0.5647 0.8941 0.9725);stop-opacity:1;"/> <stop offset="1" stop-color="#4BE9FF" style="stop-color:#4BE9FF;stop-color:color(display-p3 0.2941 0.9137 1.0000);stop-opacity:1;"/> </linearGradient> <linearGradient id="paint1_linear_2197_16064" x1="8.41648" y1="19.0907" x2="17.4951" y2="7.42357" gradientUnits="userSpaceOnUse"> <stop stop-color="#598EFF" style="stop-color:#598EFF;stop-color:color(display-p3 0.3490 0.5569 1.0000);stop-opacity:1;"/> <stop offset="1" stop-color="#6366FF" style="stop-color:#6366FF;stop-opacity:1;"/> </linearGradient> <clipPath id="clip0_2197_16064"> <rect width="77.5033" height="21.2754" fill="white" style="fill:white;fill-opacity:1;"/> </clipPath> </defs> </svg><small id="app-sub">工作台</small></div>
         <div class="head-right">
           <span class="pill" id="pill"><i class="dot" id="dot"></i><span id="status">检测连接中…</span></span>
+          <button class="ghost" id="recent-btn" type="button" title="查看最近的采集结果">最近</button>
           <button class="ghost" id="expand" type="button" title="在大页中打开" aria-label="展开">
             <svg class="i" id="expand-icon" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>
           </button>
@@ -158,15 +172,16 @@
       <form id="form">
         <div class="field">
           <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input type="search" id="query" placeholder="输入 TikTok 搜索关键词" maxlength="100" autocomplete="off" required>
+          <input type="search" id="query" placeholder="输入搜索关键词" maxlength="100" autocomplete="off" required>
         </div>
+        <select id="source" aria-label="平台"></select>
         <select id="limit" aria-label="返回条数">
           <option value="10">10 条</option>
           <option value="20" selected>20 条</option>
           <option value="50">50 条</option>
         </select>
         <button class="primary" id="submit" type="submit">搜索</button>
-        <button id="insight-btn" type="button" title="对该关键词做商机洞察（需已登录，耗时数分钟）">
+        <button id="insight-btn" type="button" title="用 TikTok 数据对该关键词做商机洞察（需已登录，耗时数分钟）">
           <svg class="i" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
           洞察
         </button>
@@ -174,16 +189,35 @@
       <p class="note" id="note" role="status"></p>
 
       <section id="search-section" hidden>
-        <h2>搜索结果</h2>
+        <h2 id="results-title">采集结果</h2>
+        <div class="toolbar" id="results-tools">
+          <div class="group">
+            <select id="sort" aria-label="排序"></select>
+            <button class="small" id="compare" type="button">和上次对比</button>
+          </div>
+          <button class="accent small" id="analyze" type="button" disabled>分析所选</button>
+        </div>
         <ol id="results"></ol>
-        <p class="more" id="results-more" hidden><button class="small" type="button" data-expand>展开查看全部</button></p>
+        <p class="more" id="load-more" hidden><button class="small" type="button">加载更多</button></p>
+        <p class="more" id="results-more" data-inline hidden><button class="small" type="button" data-expand>展开查看全部</button></p>
+      </section>
+
+      <section id="comparison" hidden>
+        <h2>和上次对比</h2>
+        <p class="note" id="comparison-note" role="status"></p>
+        <div id="comparison-groups"></div>
+      </section>
+
+      <section id="recent" hidden>
+        <h2>最近的采集</h2>
+        <ol id="recent-list"></ol>
       </section>
 
       <section id="insight" hidden>
         <h2>商机洞察</h2>
         <p class="note" id="insight-note" role="status"></p>
         <div id="insight-cards"></div>
-        <p class="more" id="insight-more" hidden><button class="small" type="button" data-expand>展开查看全部</button></p>
+        <p class="more" id="insight-more" data-inline hidden><button class="small" type="button" data-expand>展开查看全部</button></p>
       </section>
     </div>
   </div>
@@ -355,32 +389,217 @@
       }
     }
 
-    // ---- 搜索结果 ----
-    // 平台没有返回的数量显示为「—」，不当作 0。
-    function count(value) { return typeof value === "number" ? fmt.format(value) : "—"; }
-    function stat(label, value) { return el("span", "", `${label} ${count(value)}`); }
+    // ---- 采集结果 ----
+    // 各平台共用；条目字段见 src/results/entities.js。平台没有返回的数量不显示成 0。
+    const metricNames = { plays: "播放", likes: "赞", comments: "评论", shares: "分享", score: "得分", sold: "销量", reviews: "评价数", rating: "评分", followers: "粉丝", price: "价格", publishedAt: "发布时间" };
+    const actionNames = { search: "搜索", influencer: "达人视频", account: "账号内容", channel: "频道视频", reviews: "评论", hashtag: "话题", music: "音乐", product: "商品", insight: "洞察" };
+    const platformNames = { tiktok: "TikTok", youtube: "YouTube", facebook: "Facebook", amazon: "Amazon", reddit: "Reddit", x: "X", shopee: "Shopee", ozon: "Ozon", etsy: "Etsy", taobao: "淘宝", 1688: "1688" };
+    const PAGE_SIZE = 20;
+    let collection = null; // { resultId, source, items, total, sortBy }
+    const picked = new Set(); // 条目在原始结果里的位置
 
-    function renderItems(items) {
-      $("search-section").hidden = false;
-      const list = $("results");
-      list.replaceChildren();
+    function count(value) { return typeof value === "number" ? fmt.format(value) : "—"; }
+
+    function describeSource({ action, target }) {
+      const platform = action.split("_")[0];
+      const type = Object.keys(actionNames).find(name => action.includes(name));
+      return `${platformNames[platform] || platform}${type ? ` ${actionNames[type]}` : ""}「${target}」`;
+    }
+
+    function openButton(url) {
+      const button = el("button", "ghost small", "打开");
+      button.type = "button";
+      button.onclick = () => openLink(url);
+      return button;
+    }
+
+    function renderEntry(item) {
+      const entry = el("div", "entry");
+      entry.append(el("p", "title", item.title || "（无标题）"));
+      if (item.body) entry.append(el("p", "body", item.body));
+      const meta = el("div", "meta");
+      if (item.price) meta.append(el("span", "price", `${item.price}${item.currency && !item.price.includes(item.currency) ? ` ${item.currency}` : ""}`));
+      if (item.shop) meta.append(el("span", "author", item.shop));
+      if (item.author && item.kind !== "account") meta.append(el("span", "author", `@${item.author}`));
+      // 只有部分平台有得分，没有时不占位置。
+      for (const [name, value] of Object.entries(item.metrics)) if (name !== "score" || value !== null) meta.append(el("span", "", `${metricNames[name]} ${count(value)}`));
+      if (item.publishedAt) meta.append(el("span", "", item.publishedAt.slice(0, 10)));
+      if (item.url) meta.append(openButton(item.url));
+      entry.append(meta);
+      return entry;
+    }
+
+    function updatePicked() {
+      $("analyze").disabled = !picked.size;
+      $("analyze").textContent = picked.size ? `分析所选（${picked.size}）` : "分析所选";
+    }
+
+    function appendItems(items) {
       for (const item of items) {
         const li = el("li");
-        li.append(el("p", "title", item.title || "（无标题）"));
-        const meta = el("div", "meta");
-        meta.append(el("span", "author", `@${item.author || "?"}`),
-          stat("赞", item.likeCount), stat("评论", item.commentCount), stat("播放", item.playCount));
-        if (item.videoUrl) {
-          const open = el("button", "ghost small", "打开视频");
-          open.type = "button";
-          open.onclick = () => openLink(item.videoUrl);
-          meta.append(open);
+        if (collection.resultId) {
+          const box = el("input");
+          box.type = "checkbox";
+          box.checked = picked.has(item.index);
+          box.setAttribute("aria-label", `选择：${item.title || "无标题"}`);
+          li.classList.toggle("picked", box.checked);
+          box.onchange = () => {
+            if (box.checked) picked.add(item.index); else picked.delete(item.index);
+            li.classList.toggle("picked", box.checked);
+            updatePicked();
+          };
+          li.append(box);
         }
-        li.append(meta);
+        li.append(renderEntry(item));
+        $("results").append(li);
+      }
+      const shown = collection.items.length;
+      $("results-more").hidden = shown <= 3;
+      $("load-more").hidden = !collection.resultId || shown >= collection.total;
+    }
+
+    function renderSortOptions(items) {
+      const names = [...new Set(items.flatMap(item => Object.keys(item.metrics).filter(name => item.metrics[name] !== null)))];
+      if (items.some(item => item.price)) names.unshift("price");
+      $("sort").replaceChildren(new Option("原始顺序", ""), ...names.map(name => new Option(`按${metricNames[name]}`, name)));
+    }
+
+    function renderCollection(data) {
+      collection = { ...data, items: [...data.items], sortBy: "" };
+      picked.clear();
+      updatePicked();
+      $("comparison").hidden = true;
+      $("recent").hidden = true;
+      $("search-section").hidden = !data.items.length;
+      $("results-title").textContent = describeSource(data.source);
+      const searched = Object.keys(searchSources).find(name => searchSources[name].tool === data.source.action);
+      if (searched) { $("source").value = searched; $("query").value = data.source.target; }
+      // 旧版 Bridge 没有结果编号，只能展示。
+      $("results-tools").hidden = !data.resultId;
+      renderSortOptions(data.items);
+      $("results").replaceChildren();
+      appendItems(data.items);
+      const partial = data.meta?.status === "partial" ? `，部分结果${data.meta.reason ? `（${data.meta.reason}）` : ""}` : "";
+      setNote(data.total ? `${describeSource(data.source)}共 ${data.total} 条${partial}。` : `${describeSource(data.source)}没有找到结果。`);
+    }
+
+    /** 读取当前结果的一页；切换到别的结果后，旧请求的返回作废。 */
+    async function fetchItems(offset, sortBy) {
+      const { resultId } = collection;
+      const result = await request("tools/call", { name: "get_result", arguments: { resultId, offset, limit: PAGE_SIZE, ...(sortBy ? { sortBy, order: sortBy === "price" ? "asc" : "desc" } : {}) } });
+      if (result?.isError || result?.structuredContent?.kind !== "collection") throw new Error(textOf(result) || "读取失败");
+      return collection?.resultId === resultId ? result.structuredContent.items : null;
+    }
+
+    async function loadMore() {
+      const button = $("load-more").querySelector("button");
+      button.disabled = true;
+      try {
+        const items = await fetchItems(collection.items.length, collection.sortBy);
+        if (!items) return;
+        collection.items.push(...items);
+        appendItems(items);
+        if (!items.length) $("load-more").hidden = true;
+      } catch (error) {
+        setNote(`加载失败：${error.message}`, true);
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function sortItems() {
+      const sortBy = $("sort").value;
+      $("sort").disabled = true;
+      try {
+        const items = await fetchItems(0, sortBy);
+        if (!items) return;
+        Object.assign(collection, { items, sortBy });
+        $("results").replaceChildren();
+        appendItems(items);
+      } catch (error) {
+        $("sort").value = collection.sortBy;
+        setNote(`排序失败：${error.message}`, true);
+      } finally {
+        $("sort").disabled = false;
+      }
+    }
+
+    /** 保存勾选并交给 Agent。宿主不支持页面发消息时，请用户自己说一句。 */
+    async function analyzePicked() {
+      $("analyze").disabled = true;
+      try {
+        const saved = await request("tools/call", { name: "save_selection", arguments: { resultId: collection.resultId, indexes: [...picked] } });
+        const { selectionId } = saved?.structuredContent || {};
+        if (!selectionId) throw new Error(textOf(saved) || "保存勾选失败");
+        const text = `请分析我在 Gecho 里勾选的 ${picked.size} 条内容（用 get_result 读取，selectionId: ${selectionId}）。`;
+        const sent = await request("ui/message", { role: "user", content: [{ type: "text", text }] }).catch(() => ({ isError: true }));
+        setNote(sent?.isError ? `已保存 ${picked.size} 条勾选。请在对话里说：分析我在 Gecho 选的内容。` : `已把 ${picked.size} 条勾选交给 Agent。`);
+      } catch (error) {
+        setNote(`操作失败：${error.message}`, true);
+      } finally {
+        updatePicked();
+      }
+    }
+
+    // ---- 对比和最近的采集 ----
+    function compareGroup(title, entries, total, toNode) {
+      if (!entries.length) return [];
+      const list = el("ol");
+      for (const entry of entries) {
+        const li = el("li");
+        li.append(toNode(entry));
         list.append(li);
       }
-      $("results-more").hidden = items.length <= 3;
+      return [el("h3", "sub", `${title} ${total} 条${total > entries.length ? `，显示前 ${entries.length} 条` : ""}`), list];
     }
+
+    function changeEntry({ entity, changes }) {
+      const entry = el("div", "entry");
+      entry.append(el("p", "title", entity.title || "（无标题）"));
+      const meta = el("div", "meta");
+      for (const { name, before, after } of changes) meta.append(el("span", "", `${metricNames[name]} ${before.toLocaleString("zh-CN")} → ${after.toLocaleString("zh-CN")}`));
+      if (entity.url) meta.append(openButton(entity.url));
+      entry.append(meta);
+      return entry;
+    }
+
+    function renderComparison(data) {
+      $("comparison").hidden = false;
+      const groups = $("comparison-groups");
+      groups.replaceChildren();
+      if (!data.available) {
+        $("comparison-note").textContent = "没有条件相同的更早采集。再次采集同一目标后就可以对比。";
+        return;
+      }
+      const { changed, added, removed } = data.counts;
+      $("comparison-note").textContent = `对比 ${new Date(data.baseCollectedAt).toLocaleString("zh-CN")} 的采集，两次都出现 ${data.matched} 条${changed + added + removed ? "" : "，没有变化"}。`
+        + (data.partial ? "两次的数量或完整程度不同，“新增”和“不再出现”可能只是没有采到。" : removed ? "“不再出现”不一定是已下架。" : "");
+      groups.append(
+        ...compareGroup("数值变化", data.changed, changed, changeEntry),
+        ...compareGroup("新增", data.added, added, renderEntry),
+        ...compareGroup("不再出现", data.removed, removed, renderEntry)
+      );
+    }
+
+    function renderRecent(results) {
+      $("recent").hidden = false;
+      $("recent-list").replaceChildren(...results.map(item => {
+        const li = el("li");
+        li.append(el("p", "title", describeSource(item)));
+        const meta = el("div", "meta");
+        meta.append(el("span", "", `${item.count} 条`), el("span", "", new Date(item.collectedAt).toLocaleString("zh-CN")));
+        const open = el("button", "ghost small", "查看");
+        open.type = "button";
+        open.onclick = () => runTool("get_result", { resultId: item.resultId });
+        meta.append(open);
+        li.append(meta);
+        return li;
+      }));
+      if (!results.length) $("recent-list").append(el("li", "", "还没有采集结果。"));
+    }
+
+    /** 从页面按钮调用工具，失败时显示原因。 */
+    const runTool = (name, args) => callTool(name, args).catch(error => setNote(`调用失败：${error?.message || "未知错误"}`, true));
 
     // ---- 洞察 ----
     const marketNames = { amazon: "亚马逊", tiktok: "TikTok 小店", taobao: "淘宝", ali1688: "1688" };
@@ -495,14 +714,13 @@
         bridge = data.bridge;
         if (data.auth) applyAuth(data.auth); else renderStatus();
         renderStep(data.nextStep);
-      } else if (data?.kind === "search" && Array.isArray(data.items)) {
-        $("query").value = data.query || $("query").value;
-        renderItems(data.items);
-        const partial = data.meta?.status === "partial"
-          ? `，部分结果${data.meta.reason ? `（${data.meta.reason}）` : ""}` : "";
-        setNote(data.items.length
-          ? `「${data.query}」共 ${data.total} 条${data.total > data.items.length ? `，这里显示前 ${data.items.length} 条` : ""}${partial}。`
-          : `「${data.query}」没有找到结果。`);
+        if (data.collection) renderCollection(data.collection);
+      } else if (data?.kind === "collection") {
+        renderCollection(data);
+      } else if (data?.kind === "comparison") {
+        renderComparison(data);
+      } else if (data?.kind === "recent") {
+        renderRecent(data.results);
       }
     }
 
@@ -512,6 +730,18 @@
       return result;
     }
 
+    const byTarget = limit => ({ targetCount: limit });
+    const byList = limit => ({ collectionMode: "list", resultLimit: limit });
+    const searchSources = {
+      "TikTok": { tool: "tiktok_search", args: byTarget },
+      "TikTok Shop": { tool: "tiktok_shop_search", args: byTarget },
+      "Amazon": { tool: "amazon_search", args: byTarget },
+      "YouTube Shorts": { tool: "youtube_shorts_search", args: byList },
+      "Facebook Reels": { tool: "facebook_reels_search", args: byList },
+      "X": { tool: "x_search", args: byTarget }
+    };
+    $("source").append(...Object.keys(searchSources).map(name => new Option(name)));
+
     $("form").addEventListener("submit", async event => {
       event.preventDefault();
       if (busy) return;
@@ -520,7 +750,8 @@
       setBusy(true);
       setNote("正在通过你的浏览器采集，可能需要一两分钟…");
       try {
-        await callTool("tiktok_search", { query, targetCount: Number($("limit").value) });
+        const { tool, args } = searchSources[$("source").value];
+        await callTool(tool, { query, ...args(Number($("limit").value)) });
       } catch (error) {
         setNote(`调用失败：${error?.message || "未知错误"}`, true);
       } finally {
@@ -549,6 +780,13 @@
       }
     });
 
+    $("sort").addEventListener("change", sortItems);
+    $("analyze").addEventListener("click", analyzePicked);
+    $("load-more").querySelector("button").addEventListener("click", loadMore);
+    $("compare").addEventListener("click", () => runTool("compare_results", { resultId: collection.resultId }));
+    $("recent-btn").addEventListener("click", () => {
+      if ($("recent").hidden) runTool("list_results", { limit: 20 }); else $("recent").hidden = true;
+    });
     $("login-btn").addEventListener("click", startLogin);
     $("expand").addEventListener("click", toggleMode);
     for (const button of document.querySelectorAll("[data-expand]")) button.addEventListener("click", toggleMode);
@@ -578,7 +816,7 @@
       $("insight-btn").disabled = true;
     } else {
       request("ui/initialize", {
-        appInfo: { name: "Gecho 工作台", version: "0.3.0" },
+        appInfo: { name: "Gecho 工作台", version: "0.4.0" },
         appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
         protocolVersion: "2026-01-26",
       }).then(result => {

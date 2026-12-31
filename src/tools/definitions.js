@@ -8,6 +8,7 @@ const { COMMUNITY_TOOLS } = require("../../community-tools");
 const { WEBSITE_TOOLS } = require("../../website-tools");
 const { DISCOVERY_TOOLS } = require("../../discovery-tools");
 const { BATCH_TOOLS } = require("../../batch-collect");
+const { RESULT_TOOLS } = require("../results/tools");
 
 const WORKBENCH_URI = "ui://gecho/workbench.html";
 
@@ -212,8 +213,12 @@ const NO_ARGUMENTS = { type: "object", properties: {}, additionalProperties: fal
 const ACCOUNT_TOOLS = [
   {
     name: "open_gecho",
-    description: "打开 Gecho 工作台：查看本机 Bridge、浏览器扩展和 Gecho 账号的状态，并告诉用户下一步该做什么。用户说“打开 Gecho”或采集连不上时调用。",
-    inputSchema: NO_ARGUMENTS
+    description: "打开 Gecho 工作台：查看本机 Bridge、浏览器扩展和 Gecho 账号的状态，并告诉用户下一步该做什么。用户说“打开 Gecho”或采集连不上时调用；传 resultId 可以在页面上重新打开之前的采集结果。",
+    inputSchema: {
+      type: "object",
+      properties: { resultId: { type: "string", description: "可选，要在页面上打开的采集结果编号" } },
+      additionalProperties: false
+    }
   },
   {
     name: "gecho_login",
@@ -251,24 +256,39 @@ const TITLES = {
   community_collect: "社区内容采集",
   website_insight: "网站分析",
   market_discovery: "市场机会发现",
-  batch_collect: "批量采集"
+  batch_collect: "批量采集",
+  get_result: "读取采集结果",
+  list_results: "最近的采集结果",
+  compare_results: "对比两次采集",
+  save_selection: "保存勾选"
 };
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 // 采集会打开用户的浏览器并写本地文件，不能标成只读。
 const COLLECTS = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
-const READ_ONLY_TOOLS = new Set(["open_gecho", "gecho_login", "gecho_auth_status", "check_insight_status"]);
+const READ_ONLY_TOOLS = new Set(["open_gecho", "gecho_login", "gecho_auth_status", "check_insight_status", "get_result", "list_results", "compare_results"]);
+// 只写本机的勾选记录，不访问网页。
+const LOCAL_WRITE = { ...COLLECTS, openWorldHint: false };
 
 const PAGE = { resourceUri: WORKBENCH_URI };
+// 返回一组条目的采集工具，共用同一个结果页。
+const LIST_TOOLS = [
+  "tiktok_search", "tiktok_influencer", "tiktok_shop_search", "x_search", "youtube_shorts_search", "facebook_reels_search",
+  "amazon_search", "amazon_reviews", "ecommerce_search", "ecommerce_reviews", "community_collect", "market_discovery"
+];
 const TOOL_META = {
   // 全局侧栏入口只挂在打开工作台的工具上；其余工具在对话里按需出现。
   open_gecho: { ui: PAGE, "openai/ui": { entrypoints: [{ type: "global" }] } },
   gecho_login: { ui: PAGE },
   gecho_auth_status: { ui: { ...PAGE, visibility: ["app"] } },
-  tiktok_search: { ui: PAGE },
   tiktok_insight: { ui: PAGE },
+  ...Object.fromEntries(LIST_TOOLS.map((name) => [name, { ui: PAGE }])),
   // 页面会调用它轮询，但模型每查一次进度不需要再出现一个页面。
-  check_insight_status: { ui: { visibility: ["model", "app"] } }
+  check_insight_status: { ui: { visibility: ["model", "app"] } },
+  get_result: { ui: { visibility: ["model", "app"] } },
+  list_results: { ui: { visibility: ["model", "app"] } },
+  compare_results: { ui: { visibility: ["model", "app"] } },
+  save_selection: { ui: { visibility: ["app"] } }
 };
 
 const TOOLS = [
@@ -278,11 +298,12 @@ const TOOLS = [
   ...COMMUNITY_TOOLS,
   ...WEBSITE_TOOLS,
   ...DISCOVERY_TOOLS,
-  ...BATCH_TOOLS
+  ...BATCH_TOOLS,
+  ...RESULT_TOOLS
 ].map((tool) => ({
   ...tool,
   title: TITLES[tool.name],
-  annotations: READ_ONLY_TOOLS.has(tool.name) ? READ_ONLY : COLLECTS,
+  annotations: READ_ONLY_TOOLS.has(tool.name) ? READ_ONLY : tool.name === "save_selection" ? LOCAL_WRITE : COLLECTS,
   ...(TOOL_META[tool.name] ? { _meta: TOOL_META[tool.name] } : {})
 }));
 
@@ -297,4 +318,4 @@ const inputSchema = (toolName) => TOOLS.find(({ name }) => name === toolName)?.i
 const argumentNames = (toolName) => Object.keys(inputSchema(toolName).properties || {});
 const requiredArguments = (toolName) => inputSchema(toolName).required || [];
 
-module.exports = { WORKBENCH_URI, argumentNames, listTools, requiredArguments, toolNames };
+module.exports = { LIST_TOOLS, WORKBENCH_URI, argumentNames, listTools, requiredArguments, toolNames };

@@ -1,6 +1,7 @@
 // 批量采集：同一个工具、多个目标，由 Bridge 控制同时进行的数量，每个目标是一次独立采集。
 
 const { partialHint } = require("./partial-hint");
+const { resultIdOf } = require("./src/results/store");
 
 const MAX_TARGETS = 50;
 const DEFAULT_CONCURRENCY = 3;
@@ -169,12 +170,13 @@ function describeBatch(results, savePath) {
     const amount = item.count === undefined ? "" : `，${item.count} 条`;
     const comments = item.commentCount === undefined ? "" : `，评论 ${item.commentCount} 条${item.pageCommentCount ? `（页面显示共 ${item.pageCommentCount} 条）` : ""}`;
     const reason = item.errorCode || item.reason;
-    return `${index + 1}. ${item.target}：${item.status}${amount}${comments}${reason && item.status !== "ok" ? `（${reason}）` : ""}`;
+    const resultId = item.historyPath ? `，结果编号 ${resultIdOf(item.historyPath)}` : "";
+    return `${index + 1}. ${item.target}：${item.status}${amount}${comments}${reason && item.status !== "ok" ? `（${reason}）` : ""}${resultId}`;
   });
   const hints = [...new Set(results.map((item) => partialHint(item)).filter(Boolean))];
   const samples = results.filter((item) => item.data?.length).slice(0, PREVIEW_ITEMS)
     .map((item) => `${item.target}\n${JSON.stringify(item.data[0], null, 2).slice(0, PREVIEW_LENGTH)}`);
-  return `${lines.join("\n")}\n${hints.length ? `\n${hints.join("")}` : ""}${savePath ? `\n📂 完整数据: ${savePath}\n` : ""}${samples.length ? `\n部分内容（已截断）：\n${samples.join("\n\n")}` : ""}`;
+  return `${lines.join("\n")}\n${hints.length ? `\n${hints.join("")}` : ""}${savePath ? `\n📂 完整数据: ${savePath}\n` : ""}${results.some((item) => item.historyPath) ? "用 get_result 传结果编号读取单个目标的完整内容。\n" : ""}${samples.length ? `\n部分内容（已截断）：\n${samples.join("\n\n")}` : ""}`;
 }
 
 module.exports = { BATCH_TOOLS, isBatchTool, toBatchRequest, runBatch, toBatchItemResult, batchMeta, describeBatch };

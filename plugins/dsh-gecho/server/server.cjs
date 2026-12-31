@@ -3737,6 +3737,7 @@ var require_package = __commonJS({
         "sync:version": "node ./scripts/sync-version.js",
         "build:bundle": "node ./scripts/build-bundle.js",
         "build:mcp-app-plugin": "node ./scripts/build-mcp-app-plugin.js",
+        "build:claude-desktop": "npm run build:mcp-app-plugin && node ./scripts/build-claude-desktop.js",
         "bundle:stage": "bash ./scripts/publish-bundle-dist.sh stage",
         "bundle:publish": "bash ./scripts/publish-bundle-dist.sh publish",
         "bundle:stage:dist": "bash ./scripts/publish-bundle-dist.sh stage",
@@ -4638,10 +4639,102 @@ var require_partial_hint = __commonJS({
   }
 });
 
+// src/results/store.js
+var require_store = __commonJS({
+  "src/results/store.js"(exports2, module2) {
+    "use strict";
+    var crypto = require("node:crypto");
+    var fs2 = require("node:fs");
+    var path2 = require("node:path");
+    var HISTORY_DIR = "history";
+    var SELECTION_DIR = "selections";
+    var MAX_SELECTIONS = 50;
+    var RESULT_ID = /^r[0-9a-f]{12}$/;
+    var SELECTION_ID = /^s[0-9a-f]{12}$/;
+    function resultIdOf(historyPath) {
+      if (!historyPath) return "";
+      const file = String(historyPath).split(/[\\/]/).slice(-2).join("/");
+      return `r${crypto.createHash("sha256").update(file).digest("hex").slice(0, 12)}`;
+    }
+    var readNames = (dir, withFileTypes) => fs2.promises.readdir(dir, { withFileTypes }).catch(() => []);
+    async function listFiles(dataDir) {
+      const root = path2.join(dataDir, HISTORY_DIR);
+      const folders = (await readNames(root, true)).filter((entry) => entry.isDirectory());
+      const groups = await Promise.all(folders.map(async ({ name: folder }) => (await readNames(path2.join(root, folder))).filter((name) => name.endsWith(".json")).map((name) => ({ folder, name, file: path2.join(root, folder, name) }))));
+      return groups.flat().sort((a, b) => b.name.localeCompare(a.name));
+    }
+    async function readRecord({ file }) {
+      const record = JSON.parse(await fs2.promises.readFile(file, "utf8"));
+      if (!Array.isArray(record?.data)) throw new Error("\u7ED3\u679C\u6587\u4EF6\u5185\u5BB9\u4E0D\u5B8C\u6574");
+      return { ...record, action: String(record.action || ""), params: record.params || {}, resultId: resultIdOf(file) };
+    }
+    async function readResult(dataDir, resultId) {
+      if (!RESULT_ID.test(String(resultId))) throw new Error("resultId \u65E0\u6548\uFF0C\u8BF7\u4F7F\u7528\u91C7\u96C6\u7ED3\u679C\u6216 list_results \u7ED9\u51FA\u7684\u7F16\u53F7\u3002");
+      const entry = (await listFiles(dataDir)).find(({ file }) => resultIdOf(file) === resultId);
+      if (!entry) throw new Error(`\u627E\u4E0D\u5230\u7ED3\u679C ${resultId}\uFF0C\u5B83\u53EF\u80FD\u5DF2\u88AB\u5220\u9664\uFF0C\u6216\u4FDD\u5B58\u5728\u53E6\u4E00\u4E2A\u6570\u636E\u76EE\u5F55\u3002`);
+      return readRecord(entry);
+    }
+    var targetOf = ({ params }) => String(params.query || params.uniqueId || params.product_url || params.url || params.domain || params.seller_id || "");
+    async function listResults(dataDir, { limit, match = () => true }) {
+      const results = [];
+      for (const entry of await listFiles(dataDir)) {
+        if (results.length >= limit) break;
+        const record = await readRecord(entry).catch(() => null);
+        if (!record || !match(record)) continue;
+        results.push({
+          resultId: record.resultId,
+          action: record.action,
+          target: targetOf(record),
+          count: record.data.length,
+          collectedAt: record.savedAt,
+          status: record.meta?.status || "ok"
+        });
+      }
+      return results;
+    }
+    var AMOUNT_PARAMS = /* @__PURE__ */ new Set(["targetCount", "targetPages", "itemLimit", "resultLimit", "candidateLimit", "timeBudgetMs", "includeComments", "collectionMode"]);
+    var conditionsOf = ({ action, params }) => JSON.stringify([action, ...Object.entries(params).filter(([name]) => !AMOUNT_PARAMS.has(name)).sort()]);
+    async function readPrevious(dataDir, record) {
+      const conditions = conditionsOf(record);
+      const files = await listFiles(dataDir);
+      const current = files.findIndex(({ file }) => resultIdOf(file) === record.resultId);
+      for (const entry of files.slice(current + 1).filter(({ folder }) => folder === files[current]?.folder)) {
+        const previous = await readRecord(entry).catch(() => null);
+        if (previous && conditionsOf(previous) === conditions) return previous;
+      }
+      return null;
+    }
+    async function listSelections(dir) {
+      const names = (await readNames(dir)).filter((name) => SELECTION_ID.test(name.replace(/\.json$/, "")));
+      const files = await Promise.all(names.map(async (name) => ({ file: path2.join(dir, name), time: (await fs2.promises.stat(path2.join(dir, name))).mtimeMs })));
+      return files.sort((a, b) => b.time - a.time).map(({ file }) => file);
+    }
+    async function saveSelection(dataDir, { resultId, indexes }) {
+      const dir = path2.join(dataDir, SELECTION_DIR);
+      await fs2.promises.mkdir(dir, { recursive: true });
+      const selection = { selectionId: `s${crypto.randomBytes(6).toString("hex")}`, resultId, indexes, savedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      await fs2.promises.writeFile(path2.join(dir, `${selection.selectionId}.json`), JSON.stringify(selection), "utf8");
+      const outdated = (await listSelections(dir)).slice(MAX_SELECTIONS);
+      await Promise.all(outdated.map((file) => fs2.promises.rm(file, { force: true })));
+      return selection;
+    }
+    async function readSelection(dataDir, selectionId) {
+      const dir = path2.join(dataDir, SELECTION_DIR);
+      if (selectionId !== "latest" && !SELECTION_ID.test(String(selectionId))) throw new Error("selectionId \u65E0\u6548\u3002");
+      const file = selectionId === "latest" ? (await listSelections(dir))[0] : path2.join(dir, `${selectionId}.json`);
+      const text = file && await fs2.promises.readFile(file, "utf8").catch(() => "");
+      if (!text) throw new Error("\u6CA1\u6709\u627E\u5230\u52FE\u9009\u8BB0\u5F55\uFF0C\u8BF7\u7528\u6237\u5148\u5728 Gecho \u9875\u9762\u4E0A\u52FE\u9009\u3002");
+      return JSON.parse(text);
+    }
+    module2.exports = { listResults, readPrevious, readResult, readSelection, resultIdOf, saveSelection, targetOf };
+  }
+});
+
 // batch-collect.js
 var require_batch_collect = __commonJS({
   "batch-collect.js"(exports2, module2) {
     var { partialHint } = require_partial_hint();
+    var { resultIdOf } = require_store();
     var MAX_TARGETS = 50;
     var DEFAULT_CONCURRENCY = 3;
     var MAX_CONCURRENCY = 4;
@@ -4787,7 +4880,8 @@ var require_batch_collect = __commonJS({
         const amount = item.count === void 0 ? "" : `\uFF0C${item.count} \u6761`;
         const comments = item.commentCount === void 0 ? "" : `\uFF0C\u8BC4\u8BBA ${item.commentCount} \u6761${item.pageCommentCount ? `\uFF08\u9875\u9762\u663E\u793A\u5171 ${item.pageCommentCount} \u6761\uFF09` : ""}`;
         const reason = item.errorCode || item.reason;
-        return `${index + 1}. ${item.target}\uFF1A${item.status}${amount}${comments}${reason && item.status !== "ok" ? `\uFF08${reason}\uFF09` : ""}`;
+        const resultId = item.historyPath ? `\uFF0C\u7ED3\u679C\u7F16\u53F7 ${resultIdOf(item.historyPath)}` : "";
+        return `${index + 1}. ${item.target}\uFF1A${item.status}${amount}${comments}${reason && item.status !== "ok" ? `\uFF08${reason}\uFF09` : ""}${resultId}`;
       });
       const hints = [...new Set(results.map((item) => partialHint(item)).filter(Boolean))];
       const samples = results.filter((item) => item.data?.length).slice(0, PREVIEW_ITEMS).map((item) => `${item.target}
@@ -4796,7 +4890,7 @@ ${JSON.stringify(item.data[0], null, 2).slice(0, PREVIEW_LENGTH)}`);
 ${hints.length ? `
 ${hints.join("")}` : ""}${savePath ? `
 \u{1F4C2} \u5B8C\u6574\u6570\u636E: ${savePath}
-` : ""}${samples.length ? `
+` : ""}${results.some((item) => item.historyPath) ? "\u7528 get_result \u4F20\u7ED3\u679C\u7F16\u53F7\u8BFB\u53D6\u5355\u4E2A\u76EE\u6807\u7684\u5B8C\u6574\u5185\u5BB9\u3002\n" : ""}${samples.length ? `
 \u90E8\u5206\u5185\u5BB9\uFF08\u5DF2\u622A\u65AD\uFF09\uFF1A
 ${samples.join("\n\n")}` : ""}`;
     }
@@ -6933,8 +7027,8 @@ async function runBatchItem(jobId, index, { action, params }, slot) {
       params: { ...params, windowSlot: slot, collectLimitMs: JOB_COLLECT_LIMIT_MS },
       limitMs: JOB_COLLECT_LIMIT_MS + RESULT_GRACE_MS
     }));
-    if (!isHardActionResultFailure(result)) await keepHistory(action, params, result);
-    return toBatchItemResult(result);
+    const historyPath = isHardActionResultFailure(result) ? "" : await keepHistory(action, params, result);
+    return { ...toBatchItemResult(result), ...historyPath ? { historyPath } : {} };
   } finally {
     releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "batch_item_finished");
   }

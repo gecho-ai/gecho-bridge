@@ -1,8 +1,6 @@
 "use strict";
 
-// 把采集结果整理成页面数据。数据来自第三方网站，只保留界面需要的字段并限定类型。
-
-const MAX_PAGE_ITEMS = 50;
+// 把洞察任务整理成页面数据。数据来自第三方网站，只保留界面需要的字段并限定类型。
 
 /** 平台没有返回的数量保持为空，不当作 0。 */
 function toCount(value) {
@@ -13,32 +11,6 @@ function toCount(value) {
 
 function toHttpUrl(value) {
   return typeof value === "string" && /^https?:\/\//i.test(value) ? value : "";
-}
-
-// 页面数据来自第三方网站，只保留界面需要的字段并限定类型，其余一律丢弃。
-function normalizeTikTokItem(raw) {
-  const item = raw && typeof raw === "object" ? raw : {};
-  return {
-    id: String(item.id ?? ""),
-    title: String(item.title ?? ""),
-    author: String(item.author ?? ""),
-    likeCount: toCount(item.likeCount),
-    commentCount: toCount(item.commentCount),
-    shareCount: toCount(item.shareCount),
-    playCount: toCount(item.playCount),
-    videoUrl: toHttpUrl(item.videoUrl),
-  };
-}
-
-function searchPage({ query, data, meta, savePath }) {
-  return {
-    kind: "search",
-    query: toText(query),
-    items: data.slice(0, MAX_PAGE_ITEMS).map(normalizeTikTokItem),
-    total: data.length,
-    meta: meta ? { status: String(meta.status || ""), reason: String(meta.reason || "") } : null,
-    savePath: String(savePath || "")
-  };
 }
 
 const MAX_INSIGHT_CLUSTERS = 10;
@@ -111,4 +83,4 @@ function insightPage(jobId, job) {
   };
 }
 
-module.exports = { insightPage, searchPage };
+module.exports = { insightPage };

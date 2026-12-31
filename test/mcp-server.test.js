@@ -83,7 +83,11 @@ test("serves the workbench page and attaches it to the tools that need it", asyn
   await withClient(async (client) => {
     const { tools } = await client.listTools();
     const withPage = tools.filter((tool) => tool._meta?.ui?.resourceUri === "ui://gecho/workbench.html").map((tool) => tool.name);
-    assert.deepEqual(withPage, ["open_gecho", "gecho_login", "gecho_auth_status", "tiktok_search", "tiktok_insight"]);
+    assert.deepEqual(withPage.sort(), [
+      "open_gecho", "gecho_login", "gecho_auth_status", "tiktok_insight",
+      "tiktok_search", "tiktok_influencer", "tiktok_shop_search", "x_search", "youtube_shorts_search", "facebook_reels_search",
+      "amazon_search", "amazon_reviews", "ecommerce_search", "ecommerce_reviews", "community_collect", "market_discovery"
+    ].sort());
     assert.deepEqual(tools.find((tool) => tool.name === "gecho_auth_status")._meta.ui.visibility, ["app"]);
 
     const { resources } = await client.listResources();
@@ -91,8 +95,8 @@ test("serves the workbench page and attaches it to the tools that need it", asyn
     const { contents } = await client.readResource({ uri: "ui://gecho/workbench.html" });
     assert.equal(contents[0].mimeType, "text/html;profile=mcp-app");
     // 页面调用的工具都必须存在。
-    const called = [...contents[0].text.matchAll(/(?:name: |callTool\()"([a-z_]+)"/g)].map((match) => match[1]);
-    assert.ok(called.includes("tiktok_search") && called.includes("check_insight_status"));
+    const called = [...contents[0].text.matchAll(/(?:name: |tool: |(?:callTool|runTool)\()"([a-z_]+)"/g)].map((match) => match[1]);
+    assert.ok(["tiktok_search", "check_insight_status", "get_result", "save_selection"].every((name) => called.includes(name)));
     for (const name of called) assert.ok(tools.some((tool) => tool.name === name), name);
   });
 });
@@ -117,7 +121,7 @@ test("text-only hosts get the full text without page data; declared UI support w
     assert.match(result.content[0].text, /\/tmp\/a\.json/);
   });
   await withHost({ name: "claude-code", version: "3" }, { extensions: { "io.modelcontextprotocol/ui": {} } }, async (client) => {
-    assert.equal((await search(client)).structuredContent.kind, "search");
+    assert.equal((await search(client)).structuredContent.kind, "collection");
   });
 });
 
@@ -157,14 +161,14 @@ test("tiktok_search forwards to Bridge and keeps only safe fields", async () => 
     assert.deepEqual(searchRequests, [{ action: "tiktok_search", query: "charger", targetCount: 2 }]);
 
     const data = result.structuredContent;
-    assert.equal(data.kind, "search");
+    assert.equal(data.kind, "collection");
     assert.equal(data.items.length, 3);
-    assert.equal(data.items[2].likeCount, null, "missing counts stay empty");
+    assert.equal(data.items[2].metrics.likes, null, "missing counts stay empty");
     assert.equal(data.total, 3);
-    assert.equal(data.items[0].likeCount, 7);
-    assert.equal(data.items[0].videoUrl, "", "non-http(s) links must be dropped");
+    assert.equal(data.items[0].metrics.likes, 7);
+    assert.equal(data.items[0].url, "", "non-http(s) links must be dropped");
     assert.equal("secret" in data.items[0], false);
-    assert.equal(data.items[1].videoUrl, "https://www.tiktok.com/@v/video/2");
+    assert.equal(data.items[1].url, "https://www.tiktok.com/@v/video/2");
     assert.deepEqual(data.meta, { status: "partial", reason: "time_budget" });
     assert.match(result.content[0].text, /partial \(time_budget\)/);
   });
