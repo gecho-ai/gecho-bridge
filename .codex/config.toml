@@ -1,0 +1,3 @@
+[mcp_servers.gecho-tiktok-search]
+command = "node"
+args = ["./mcp-client.js"]
