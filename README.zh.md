@@ -345,6 +345,8 @@ npm install
 npm run server
 ```
 
+**使用开发版扩展：** Bridge 只接受 Chrome 应用商店版 Gecho 扩展的连接。加载已解压的扩展 ID 不同，需要用 `node bridge-service.js allow-extension <扩展 ID>` 登记一次。ID 可在 `chrome://extensions` 查看，不用重启 Bridge。
+
 **双层架构说明：**
 - **Client 层** (`mcp-client.js`)：标准 MCP STDIO 接入层，负责与 OpenClaw/Hermes/Trae 等客户端通信，并声明 Tools 规范。
 - **Service 层** (`server.js`)：本地常驻服务层，负责与浏览器扩展通过 WebSocket 通信，执行实际抓取与落盘。（支持 Lazy Start 机制，仅在需要时自动拉起）。

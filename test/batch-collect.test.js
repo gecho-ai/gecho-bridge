@@ -134,7 +134,7 @@ test("a batch runs through the service to the extension and saves every target",
     await wait(50);
   }
 
-  const socket = new WebSocket(`ws://127.0.0.1:${wsPort}`);
+  const socket = new WebSocket(`ws://127.0.0.1:${wsPort}`, { origin: "chrome-extension://pjkaeenpekolahdbccjfenjcmanemlbj" });
   const commands = [];
   let active = 0;
   let peak = 0;

@@ -24,6 +24,9 @@ const {
 const { getCommerceHomeUrl } = require("./commerce-tools");
 const { buildResultFileName } = require("./result-file-name");
 const { saveResultHistory } = require("./result-history");
+const { resolveResultTarget } = require("./result-target");
+const { extensionOrigins, isExtensionRequest, rejectHttpRequest, requestOrigin } = require("./local-access");
+const { readDevExtensions } = require("./dev-extensions");
 const { getCommunityHomeUrl } = require("./community-tools");
 const { getWebsiteHomeUrl } = require("./website-tools");
 const { getDiscoveryHomeUrl } = require("./discovery-tools");
@@ -49,6 +52,10 @@ const SCHEDULED_TASKS_STORE_PATH = path.join(JOBS_DIR, ".scheduled_tasks.json");
 const BROWSER_CONNECTION_PATH = path.join(JOBS_DIR, ".browser_connection.json");
 const ONBOARDING_STATE_PATH = path.join(JOBS_DIR, ".extension_onboarding.json");
 const GECHO_EXTENSION_ID = "pjkaeenpekolahdbccjfenjcmanemlbj";
+/** 每次连接时读取，登记开发版后不用重启。 */
+const allowedExtensionOrigins = () => extensionOrigins([GECHO_EXTENSION_ID, ...readDevExtensions(JOBS_DIR)]);
+/** 最近一个因来源不符被拒的扩展，用来提示开发版的配置方法。 */
+let rejectedExtensionOrigin = "";
 const CHROME_EXTENSION_STORE_URL = `https://chromewebstore.google.com/detail/gecho/${GECHO_EXTENSION_ID}`;
 // Gecho is currently distributed through Chrome Web Store. Edge can install
 // this listing after the user confirms Edge's one-time "allow other stores"
@@ -846,6 +853,10 @@ function extensionConnectionError(connection) {
     details.push("The browser is open and Bridge waited for installation or enablement, but the extension did not reconnect.");
   }
 
+  if (rejectedExtensionOrigin) {
+    details.push(`Another extension was refused: ${rejectedExtensionOrigin}. If it is your own development build of Gecho, run: gecho-bridge-server allow-extension ${rejectedExtensionOrigin.slice("chrome-extension://".length)}`);
+  }
+
   if (connection?.onboarding?.url) {
     details.push(`Install or enable the Gecho extension here: ${connection.onboarding.url}`);
   }
@@ -1286,7 +1297,7 @@ function finalizeAsyncJobResult(jobId, result, attempt = 0) {
         try {
           await fs.promises.mkdir(path.dirname(fixedPath), { recursive: true });
           await fs.promises.writeFile(fixedPath, JSON.stringify(resultData, null, 2), "utf8");
-          completeWith(fixedPath, "", historyPath);
+          completeWith(fixedPath, job.saveWarning || "", historyPath);
         } catch (e) {
           completeWith("", e.message || "failed_to_write_result_file", historyPath);
         }
@@ -1344,17 +1355,30 @@ function getScheduledApiToken(req) {
 }
 
 function isScheduledApiAuthorized(req) {
-  const origin = String(req.headers.origin || "").trim().replace(/\/$/, "");
-  const origins = getScheduledApiAllowedOrigins();
-  if (origin && !origins.has(origin)) return false;
-
   const expectedToken = String(process["env"].GECHO_BRIDGE_API_TOKEN || "").trim();
   if (expectedToken && getScheduledApiToken(req) !== expectedToken) return false;
   return true;
 }
 
+const isScheduledPath = (pathname) => pathname === "/scheduled-jobs" || pathname.startsWith("/scheduled-jobs/");
+
+/** 官网只需要定时任务和连接状态，不能直接发起采集或关闭服务。 */
+const isWebsitePath = (pathname) => pathname === "/ping" || isScheduledPath(pathname);
+
+/** 返回拒绝原因，允许时返回空字符串。 */
+function rejectLocalRequest(req) {
+  return rejectHttpRequest(req, {
+    pathname: String(req.url || "").split("?")[0],
+    port: HTTP_PORT,
+    websiteOrigins: getScheduledApiAllowedOrigins(),
+    isWebsitePath,
+    // 引导页可能从其他页面点进来。
+    isPublicPage: (pathname) => pathname === ONBOARDING_PATH
+  });
+}
+
 function applyScheduledApiCors(req, res) {
-  const origin = String(req.headers.origin || "").trim().replace(/\/$/, "");
+  const origin = requestOrigin(req);
   if (origin && getScheduledApiAllowedOrigins().has(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
@@ -1365,20 +1389,20 @@ function applyScheduledApiCors(req, res) {
 
 function readJsonBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    let body = "";
+    const chunks = [];
     let size = 0;
     req.on("data", (chunk) => {
-      size += Buffer.byteLength(chunk);
+      size += chunk.length;
+      // 超出后不再保存，读完剩余内容才能把错误返回给调用方。
+      if (size <= maxBytes) chunks.push(chunk);
+    });
+    req.on("end", () => {
       if (size > maxBytes) {
         const error = new Error("Request body is too large");
         error.code = "REQUEST_BODY_TOO_LARGE";
-        reject(error);
-        req.destroy();
-        return;
+        return reject(error);
       }
-      body += chunk;
-    });
-    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
       if (!body.trim()) return resolve({});
       try {
         resolve(JSON.parse(body));
@@ -1391,6 +1415,8 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
     req.on("error", reject);
   });
 }
+
+const BODY_ERROR_STATUS = { REQUEST_BODY_TOO_LARGE: 413, INVALID_JSON: 400 };
 
 function sendJson(res, payload, statusCode = 200) {
   res.statusCode = statusCode;
@@ -1605,7 +1631,7 @@ async function runBatchItem(jobId, index, { action, params }, slot) {
   }
 }
 
-async function runBatchJob(jobId, { items, concurrency }, savePath) {
+async function runBatchJob(jobId, { items, concurrency }, savePath, targetWarning) {
   const { results, stopCode } = await runBatch({
     items,
     concurrency,
@@ -1620,9 +1646,13 @@ async function runBatchJob(jobId, { items, concurrency }, savePath) {
   });
   const meta = batchMeta({ results, stopCode });
   traceBridgeEvent(stopCode ? "batch_stopped" : "batch_finished", { jobId, ok: meta.ok, partial: meta.partial, failed: meta.failed, skipped: meta.skipped, code: stopCode || undefined });
-  let saveWarning = "";
-  await writeBatchFile(savePath, results).catch((error) => { saveWarning = error.message; });
-  updateJob(jobId, { status: "completed", stage: "completed", data: results, meta, savePath: saveWarning ? "" : savePath, saveWarning, completedAt: Date.now() });
+  let writeError = "";
+  // 排在前面的写入之后，最后留下的一定是完整结果。
+  await enqueueWrite(
+    () => writeBatchFile(savePath, results).catch((error) => { writeError = error.message; }),
+    `write_batch:${jobId}`
+  );
+  updateJob(jobId, { status: "completed", stage: "completed", data: results, meta, savePath: writeError ? "" : savePath, saveWarning: writeError || targetWarning, completedAt: Date.now() });
 }
 
 async function writeBatchFile(savePath, results) {
@@ -1634,15 +1664,14 @@ function startBatchJob(payload) {
   const { tool, items, concurrency, save_dir: saveDir } = payload;
   if (!Array.isArray(items) || !items.length || items.some((item) => !item?.action || !item.params)) throw new Error("items 无效");
   const jobId = `job-${Date.now()}-${requestIdCounter++}`;
-  const dataDir = saveDir || JOBS_DIR;
-  const savePath = /\.(?:json|csv)$/i.test(dataDir) ? dataDir : path.join(dataDir, `batch_${toSafeFileName(tool)}_${jobId}_results.json`);
+  const { savePath, warning: saveWarning } = resolveResultTarget({ saveDir, dataDir: JOBS_DIR, fileName: `batch_${toSafeFileName(tool)}_${jobId}_results.json` });
   asyncJobs.set(jobId, {
     status: "running", stage: `batch 0/${items.length}`, action: "batch_collect", query: tool, startTime: Date.now(), createdAt: Date.now(),
-    retryCount: 0, attempt: 1, lastUpdateAt: Date.now(), anticipatedSavePath: savePath, events: []
+    retryCount: 0, attempt: 1, lastUpdateAt: Date.now(), anticipatedSavePath: savePath, saveWarning, events: []
   });
   schedulePersistAsyncJobs();
   appendJobEvent(jobId, "job_created", { action: "batch_collect", tool, items: items.length, concurrency });
-  runBatchJob(jobId, { items, concurrency }, savePath).catch((error) => {
+  runBatchJob(jobId, { items, concurrency }, savePath, saveWarning).catch((error) => {
     updateJob(jobId, { status: "error", stage: "batch_failed", error: error.message });
   });
   return { jobId, savePath };
@@ -1824,9 +1853,24 @@ function gracefulShutdown(reason) {
 }
 
 // --- WebSocket Server (与插件通信) ---
-wss = new WebSocketServer({ port: WS_PORT, host: "127.0.0.1" });
+wss = new WebSocketServer({
+  port: WS_PORT,
+  host: "127.0.0.1",
+  verifyClient: ({ req }) => {
+    const allowed = allowedExtensionOrigins();
+    if (isExtensionRequest(req, allowed)) return true;
+    const origin = requestOrigin(req);
+    // 被拒的扩展会不断重连，同一个只记一次。
+    if (origin.startsWith("chrome-extension://") && !allowed.has(origin) && origin !== rejectedExtensionOrigin) {
+      rejectedExtensionOrigin = origin;
+      traceBridgeEvent("extension_origin_rejected", { origin });
+    }
+    return false;
+  }
+});
 
 wss.on("connection", (ws, request) => {
+  rejectedExtensionOrigin = "";
   const browser = detectBrowserFromUserAgent(request?.headers?.["user-agent"]);
   const connectionId = `connection-${Date.now()}-${extensionConnectionCounter++}`;
   const connection = { id: connectionId, socket: ws, browser, connectedAt: Date.now(), installationId: "" };
@@ -1844,7 +1888,7 @@ wss.on("connection", (ws, request) => {
       if (handshakeMethods.has(parsed.method)) {
         const identity = parsed.params && typeof parsed.params === "object" ? parsed.params : parsed;
         const extensionId = String(identity.extensionId || "").trim();
-        if (extensionId && extensionId !== GECHO_EXTENSION_ID) {
+        if (extensionId && !allowedExtensionOrigins().has(`chrome-extension://${extensionId}`)) {
           traceBridgeEvent("extension_handshake_rejected", { browser, extensionId });
           ws.close(1008, "unexpected_extension_id");
           return;
@@ -2208,13 +2252,13 @@ function applyOnboardingLocale(html, locale) {
 // --- HTTP Server (供 Client 层调用) ---
 const server = http.createServer(async (req, res) => {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
+  const rejection = rejectLocalRequest(req);
+  if (rejection) {
+    return sendJson(res, { error: rejection }, 403);
+  }
   applyScheduledApiCors(req, res);
 
   if (req.method === "OPTIONS") {
-    const origin = String(req.headers.origin || "").trim().replace(/\/$/, "");
-    if (origin && !getScheduledApiAllowedOrigins().has(origin)) {
-      return sendJson(res, { error: "Origin is not allowed" }, 403);
-    }
     res.statusCode = 204;
     return res.end();
   }
@@ -2309,9 +2353,7 @@ const server = http.createServer(async (req, res) => {
 
   const requestUrl = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
   const scheduledPath = requestUrl.pathname;
-  const isScheduledApi = scheduledPath === "/scheduled-jobs"
-    || scheduledPath.startsWith("/scheduled-jobs/");
-  if (isScheduledApi && !requireScheduledApiAccess(req, res)) return;
+  if (isScheduledPath(scheduledPath) && !requireScheduledApiAccess(req, res)) return;
 
   if (req.method === "GET" && scheduledPath === "/scheduled-jobs") {
     const jobs = scheduledTaskStore
@@ -2467,64 +2509,53 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: "Service is shutting down" }));
     }
 
-    let body = "";
-    req.on("data", chunk => { body += chunk; });
-    req.on("end", async () => {
-      try {
-        const payload = JSON.parse(body);
-        const action = payload.action;
-        
-        if (!action) {
-          res.statusCode = 400;
-          return res.end(JSON.stringify({ error: "Missing action" }));
-        }
-        if (action === "batch_collect") return res.end(JSON.stringify({ success: true, ...startBatchJob(payload) }));
-
-        const jobId = `job-${Date.now()}-${requestIdCounter++}`;
-        const connection = await traceExtensionConnection(action, jobId + ":a1");
-        if (!connection.connected) {
-          res.statusCode = 503;
-          return res.end(JSON.stringify({ error: extensionConnectionError(connection) }));
-        }
-
-        console.log(`🚀 Dispatching ASYNC action: [${action}], jobId: ${jobId}`);
-        const { action: _a, ...params } = payload;
-
-        // 预先计算保存路径，以便立刻返回给客户端
-        let dataDir = payload.save_dir || process["env"].GECHO_DATA_DIR || JOBS_DIR;
-        let anticipatedSavePath = "";
-        if (dataDir.toLowerCase().endsWith(".json") || dataDir.toLowerCase().endsWith(".csv")) {
-          anticipatedSavePath = dataDir;
-        } else {
-          anticipatedSavePath = path.join(dataDir, resultFileName(action, params));
-        }
-
-        asyncJobs.set(jobId, {
-          status: "running",
-          stage: "queued",
-          action,
-          query: params.query || "",
-          params,
-          startTime: Date.now(),
-          createdAt: Date.now(),
-          retryCount: 0,
-          attempt: 0,
-          lastUpdateAt: Date.now(),
-          anticipatedSavePath,
-          events: []
-        });
-        schedulePersistAsyncJobs();
-        appendJobEvent(jobId, "job_created", { action });
-
-        runAsyncAttempt({ jobId, action, params, payload, attempt: 1 });
-
-        return res.end(JSON.stringify({ success: true, jobId, savePath: anticipatedSavePath }));
-      } catch (e) {
-        res.statusCode = 500;
-        return res.end(JSON.stringify({ error: e.message }));
+    try {
+      const payload = await readJsonBody(req);
+      const action = payload.action;
+      
+      if (!action) {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ error: "Missing action" }));
       }
-    });
-    return;
+      if (action === "batch_collect") return res.end(JSON.stringify({ success: true, ...startBatchJob(payload) }));
+
+      const jobId = `job-${Date.now()}-${requestIdCounter++}`;
+      const connection = await traceExtensionConnection(action, jobId + ":a1");
+      if (!connection.connected) {
+        res.statusCode = 503;
+        return res.end(JSON.stringify({ error: extensionConnectionError(connection) }));
+      }
+
+      console.log(`🚀 Dispatching ASYNC action: [${action}], jobId: ${jobId}`);
+      const { action: _a, ...params } = payload;
+
+      // 预先计算保存路径，以便立刻返回给客户端
+      const { savePath: anticipatedSavePath, warning: saveWarning } = resolveResultTarget({ saveDir: payload.save_dir, dataDir: JOBS_DIR, fileName: resultFileName(action, params) });
+
+      asyncJobs.set(jobId, {
+        status: "running",
+        stage: "queued",
+        action,
+        query: params.query || "",
+        params,
+        startTime: Date.now(),
+        createdAt: Date.now(),
+        retryCount: 0,
+        attempt: 0,
+        lastUpdateAt: Date.now(),
+        anticipatedSavePath,
+        saveWarning,
+        events: []
+      });
+      schedulePersistAsyncJobs();
+      appendJobEvent(jobId, "job_created", { action });
+
+      runAsyncAttempt({ jobId, action, params, payload, attempt: 1 });
+
+      return res.end(JSON.stringify({ success: true, jobId, savePath: anticipatedSavePath }));
+    } catch (e) {
+      return sendJson(res, { error: e.message }, BODY_ERROR_STATUS[e.code] || 500);
+    }
   }
 
   if (req.method === "POST" && (req.url === "/search" || req.url === "/action")) {
@@ -2533,86 +2564,73 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: "Service is shutting down" }));
     }
 
-    let body = "";
-    req.on("data", chunk => { body += chunk; });
-    req.on("end", async () => {
-      let bridgeBrowserSessionId = "";
-      try {
-        const payload = JSON.parse(body);
-        const action = payload.action;
-        
-        if (!action) {
-          res.statusCode = 400;
-          return res.end(JSON.stringify({ error: "Missing action" }));
-        }
-
-        const requestId = `svc-${Date.now()}-${requestIdCounter++}`;
-        const connection = await traceExtensionConnection(action, requestId);
-        if (!connection.connected) {
-          res.statusCode = 503;
-          return res.end(JSON.stringify({ error: extensionConnectionError(connection) }));
-        }
-        bridgeBrowserSessionId = retainBridgeOwnedBrowser(connection.launch?.bridgeBrowserSessionId, connection.browser);
-
-        console.log(`🚀 Dispatching action: [${action}]`);
-        lastDispatchedRequestId = requestId;
-        traceBridgeEvent("action_dispatched", { action, requestId, async: false });
-        // 通用透传逻辑：将 payload 中的所有参数（除去 action）作为 params 传给插件
-        const { action: _a, ...params } = payload;
-        const result = await requestExtension({ connection, action, params, requestId, limitMs: SYNC_ATTEMPT_TIMEOUT_MS });
-
-        const actionResult = normalizeActionResult(result);
-        const resultData = actionResult.data;
-        const resultMetadata = getActionResultMetadata(actionResult);
-        const businessError = resultData && typeof resultData === "object" && !Array.isArray(resultData)
-          ? resultData.error
-          : "";
-        const hardFailure = isHardActionResultFailure(actionResult) || !!businessError;
-
-        // 持久化存储
-        let savePath = "";
-        let saveWarning = "";
-        // 失败时返回的错误说明不写文件，否则会覆盖上一次采到的数据。
-        const historyPath = hardFailure ? "" : await keepHistory(action, params, actionResult);
-        if (!hardFailure && Array.isArray(resultData) && resultData.length > 0) {
-          let dataDir = payload.save_dir || process["env"].GECHO_DATA_DIR || JOBS_DIR;
-          let fixedPath;
-          if (dataDir.toLowerCase().endsWith(".json") || dataDir.toLowerCase().endsWith(".csv")) {
-            // 如果传入的 save_dir 误填成了文件路径，则将其作为最终文件路径，并提取所在目录
-            fixedPath = dataDir;
-            dataDir = path.dirname(fixedPath);
-          } else {
-            fixedPath = path.join(dataDir, resultFileName(action, params));
-          }
-  
-          if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-          
-          try {
-            fs.writeFileSync(fixedPath, JSON.stringify(resultData, null, 2), "utf8");
-            savePath = fixedPath;
-          } catch (e) {
-            saveWarning = e.message;
-          }
-        }
-        const response = {
-          success: !hardFailure,
-          data: resultData,
-          ...resultMetadata,
-          savePath,
-          saveWarning,
-          historyPath
-        };
-        if (hardFailure) {
-          response.error = actionResult.errorMessage || actionResult.errorCode || businessError || "Bridge action failed";
-        }
-        res.end(JSON.stringify(response));
-        releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "sync_action_finished");
-      } catch (e) {
-        releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "sync_action_failed");
-        res.statusCode = 500;
-        res.end(JSON.stringify({ error: e.message }));
+    let bridgeBrowserSessionId = "";
+    try {
+      const payload = await readJsonBody(req);
+      const action = payload.action;
+      
+      if (!action) {
+        res.statusCode = 400;
+        return res.end(JSON.stringify({ error: "Missing action" }));
       }
-    });
+
+      const requestId = `svc-${Date.now()}-${requestIdCounter++}`;
+      const connection = await traceExtensionConnection(action, requestId);
+      if (!connection.connected) {
+        res.statusCode = 503;
+        return res.end(JSON.stringify({ error: extensionConnectionError(connection) }));
+      }
+      bridgeBrowserSessionId = retainBridgeOwnedBrowser(connection.launch?.bridgeBrowserSessionId, connection.browser);
+
+      console.log(`🚀 Dispatching action: [${action}]`);
+      lastDispatchedRequestId = requestId;
+      traceBridgeEvent("action_dispatched", { action, requestId, async: false });
+      // 通用透传逻辑：将 payload 中的所有参数（除去 action）作为 params 传给插件
+      const { action: _a, ...params } = payload;
+      const result = await requestExtension({ connection, action, params, requestId, limitMs: SYNC_ATTEMPT_TIMEOUT_MS });
+
+      const actionResult = normalizeActionResult(result);
+      const resultData = actionResult.data;
+      const resultMetadata = getActionResultMetadata(actionResult);
+      const businessError = resultData && typeof resultData === "object" && !Array.isArray(resultData)
+        ? resultData.error
+        : "";
+      const hardFailure = isHardActionResultFailure(actionResult) || !!businessError;
+
+      // 持久化存储
+      let savePath = "";
+      let saveWarning = "";
+      // 失败时返回的错误说明不写文件，否则会覆盖上一次采到的数据。
+      const historyPath = hardFailure ? "" : await keepHistory(action, params, actionResult);
+      if (!hardFailure && Array.isArray(resultData) && resultData.length > 0) {
+        // 保存失败也要把采到的数据返回。
+        try {
+          const target = resolveResultTarget({ saveDir: payload.save_dir, dataDir: JOBS_DIR, fileName: resultFileName(action, params) });
+          fs.mkdirSync(path.dirname(target.savePath), { recursive: true });
+          fs.writeFileSync(target.savePath, JSON.stringify(resultData, null, 2), "utf8");
+          savePath = target.savePath;
+          saveWarning = target.warning;
+        } catch (e) {
+          saveWarning = e.message;
+        }
+      }
+      const response = {
+        success: !hardFailure,
+        data: resultData,
+        ...resultMetadata,
+        savePath,
+        saveWarning,
+        historyPath
+      };
+      if (hardFailure) {
+        response.error = actionResult.errorMessage || actionResult.errorCode || businessError || "Bridge action failed";
+      }
+      res.end(JSON.stringify(response));
+      releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "sync_action_finished");
+    } catch (e) {
+      releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "sync_action_failed");
+      sendJson(res, { error: e.message }, BODY_ERROR_STATUS[e.code] || 500);
+    }
   } else {
     res.statusCode = 404;
     res.end(JSON.stringify({ error: "Not found" }));

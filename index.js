@@ -12,9 +12,11 @@ const path = require("path");
 
 // 🐷 1.2 桥接技术栈: 引入 WebSocketServer，用于与 Chrome 扩展建立双向通信。
 const { WebSocketServer } = require("ws");
+const { extensionOrigins, isExtensionRequest } = require("./local-access");
 
 // 🐷 1.3 桥接逻辑: 初始化 WebSocket 服务器变量。
 const WS_PORT = 18792;
+const EXTENSION_ORIGINS = extensionOrigins(["pjkaeenpekolahdbccjfenjcmanemlbj"]);
 let extensionSocket = null;
 let wss = null;
 
@@ -42,7 +44,7 @@ async function waitForExtension(timeoutMs = 10000) {
 function initWss() {
   if (wss) return wss;
   
-  wss = new WebSocketServer({ port: WS_PORT, host: "127.0.0.1" });
+  wss = new WebSocketServer({ port: WS_PORT, host: "127.0.0.1", verifyClient: ({ req }) => isExtensionRequest(req, EXTENSION_ORIGINS) });
   
   wss.on("error", (err) => {
     if (err.code === "EADDRINUSE") {

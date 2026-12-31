@@ -7,6 +7,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const packageJson = require("./package.json");
 const { getDefaultDataDir } = require("./data-dir");
+const { allowDevExtension } = require("./dev-extensions");
 const {
   getStartupStatus,
   installStartup,
@@ -120,7 +121,7 @@ async function printStatus() {
 
 function printUsage() {
   process.stdout.write([
-    "Usage: gecho-bridge-server <start|status|stop|restart|install|uninstall|startup-status>",
+    "Usage: gecho-bridge-server <start|status|stop|restart|install|uninstall|startup-status|allow-extension>",
     "",
     "  start    Start the standalone local Bridge service",
     "  status   Print Bridge health and scheduler status",
@@ -129,6 +130,7 @@ function printUsage() {
     "  install  Install a user-level login startup entry",
     "  uninstall Remove the user-level login startup entry",
     "  startup-status  Print login startup configuration status",
+    "  allow-extension <id>  Let an unpacked development build of the extension connect",
     ""
   ].join("\n"));
 }
@@ -165,6 +167,10 @@ async function main(argv = process.argv.slice(2)) {
     const status = getStartupStatus();
     process.stdout.write(`${JSON.stringify(status)}\n`);
     process.exitCode = status.configured ? 0 : 1;
+    return;
+  }
+  if (command === "allow-extension") {
+    process.stdout.write(`${JSON.stringify(allowDevExtension(expectedDataDir(), argv[1]))}\n`);
     return;
   }
   printUsage();

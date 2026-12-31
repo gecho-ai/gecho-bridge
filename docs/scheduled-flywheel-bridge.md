@@ -107,6 +107,7 @@ Bridge 向插件发送：
 - Bridge 数据保存在 `GECHO_DATA_DIR/.scheduled_tasks.json`，重启后自动恢复。
 - 运行记录默认保留最近 100 次。
 - 官网跨域请求只允许 `GECHO_WEBSITE_URL` 的 Origin，可通过 `GECHO_SCHEDULED_ALLOWED_ORIGINS` 增加开发环境地址。
+- 官网只能访问 `/scheduled-jobs` 和 `/ping`，不能直接发起采集或关闭 Bridge；其他网站的请求一律返回 403。
 - 如果配置 `GECHO_BRIDGE_API_TOKEN`，官网请求还必须携带 Bearer Token 或 `X-Gecho-Bridge-Token`。
 - 当前不包含系统睡眠唤醒、Bridge 桌面安装器和最终视频/脚本结果回传。
 

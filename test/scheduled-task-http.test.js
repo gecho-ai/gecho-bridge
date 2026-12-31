@@ -165,6 +165,7 @@ test("scheduled HTTP API supports website upsert, CORS protection, manual trigge
 
     extension = new WebSocket(`ws://127.0.0.1:${wsPort}`, {
       headers: {
+        Origin: "chrome-extension://pjkaeenpekolahdbccjfenjcmanemlbj",
         "User-Agent": "Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36"
       }
     });
@@ -247,6 +248,7 @@ test("Bridge automatically dispatches a one-time task at its scheduled time", as
     bridge = await startBridge(dataDir, httpPort, wsPort);
     extension = new WebSocket(`ws://127.0.0.1:${wsPort}`, {
       headers: {
+        Origin: "chrome-extension://pjkaeenpekolahdbccjfenjcmanemlbj",
         "User-Agent": "Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36"
       }
     });

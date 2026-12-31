@@ -340,6 +340,8 @@ npm install
 npm run server
 ```
 
+**Using a development build of the extension:** Bridge only accepts connections from the Chrome Web Store version of Gecho. An unpacked build has a different ID, so register it once with `node bridge-service.js allow-extension <extension ID>`. The ID is shown on `chrome://extensions`; no restart is needed.
+
 **Two-layer architecture description:**
 - **Client layer** (`mcp-client.js`): The standard MCP STDIO integration layer, responsible for communicating with clients such as OpenClaw, Hermes, and Trae, and declaring the Tools specification.
 - **Service layer** (`server.js`): The local resident service layer, responsible for communicating with the browser extension via WebSocket and executing the actual scraping and persistence. (Supports a Lazy Start mechanism and launches only when needed.)

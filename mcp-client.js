@@ -448,6 +448,9 @@ const argumentNames = (toolName) => Object.keys(listTools().tools.find(({ name }
 
 const SOCIAL_SEARCH_TOOLS = new Set(["youtube_shorts_search", "facebook_reels_search"]);
 
+/** 没有存到指定位置，或没有存成功时说明原因。 */
+const saveWarningLine = (warning) => warning ? `⚠️ 保存提示: ${warning}\n` : "";
+
 /** 历次采集在同一个目录，需要对比变化时可以读取。 */
 const historyLine = (historyPath) => historyPath ? `🕘 本次与历次采集记录: ${path.dirname(historyPath)}\n` : "";
 
@@ -605,13 +608,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return {
           content: [{
             type: "text",
-            text: `✅ 批量任务 [${jobId}] 已结束：完成 ${ok}，部分 ${partial}，失败 ${failed}，未执行 ${skipped}。\n${describeBatch(result, statusResponse.savePath)}`
+            text: `✅ 批量任务 [${jobId}] 已结束：完成 ${ok}，部分 ${partial}，失败 ${failed}，未执行 ${skipped}。\n${saveWarningLine(statusResponse.saveWarning)}${describeBatch(result, statusResponse.savePath)}`
           }]
         };
       }
 
       const savePath = statusResponse.savePath || "";
-      const saveLine = savePath ? `📂 数据已存: ${savePath}\n${historyLine(statusResponse.historyPath)}\n` : "";
+      const saveLine = saveWarningLine(statusResponse.saveWarning) + (savePath ? `📂 数据已存: ${savePath}\n${historyLine(statusResponse.historyPath)}\n` : "");
       const statusMetaLine = statusResult.meta
         ? `📊 采集状态: ${statusResult.meta.status || "unknown"}${statusResult.meta.reason ? ` (${statusResult.meta.reason})` : ""}\n${partialHint(statusResult.meta)}`
         : "";
@@ -809,9 +812,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       const savePath = serviceResponse.savePath || "";
-      const saveLine = savePath
+      const saveLine = saveWarningLine(serviceResponse.saveWarning) + (savePath
         ? `📂 数据已存: ${savePath}\n${historyLine(serviceResponse.historyPath)}\n`
-        : "";
+        : "");
       
       if (toolName === "tiktok_video" && result.length > 0) {
         const video = result[0] || {};
