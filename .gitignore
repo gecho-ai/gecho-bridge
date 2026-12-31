@@ -11,3 +11,6 @@ tmp/aily-browser-publish/
 tmp/workbuddy-publish/
 tmp/workbuddy-connector/
 release/
+
+# DSH 插件的浏览器半片是手写的发布产物，需要入库
+!plugins/dsh-gecho/dist/

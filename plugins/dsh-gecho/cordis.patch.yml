@@ -1,0 +1,30 @@
+# dsh-gecho: the Gecho MCP server as a DeepSeek Harness bundle.
+#
+# Two rows:
+#   1. `gecho`      - this package's provider plugin. Exposes `ctx.gecho.args`
+#                     (path of the bundled server + `--stdio`).
+#   2. `mcp-gecho`  - one @deepseek-ai/dsh-mcp-client instance that spawns the
+#                     bundled server over stdio and registers its tools as
+#                     mcp__gecho__* (open_gecho, gecho_tiktok_search).
+#
+# DSH does not render MCP Apps (ui:// resources), so only the text results are
+# used — every Gecho tool result is written to make sense without a UI.
+#
+# Requires the local Gecho Bridge (:18793) running with the Chrome extension connected.
+#
+# toolCallTimeoutMs is 330s because a TikTok search drives the real browser and
+# the server itself waits up to 300s for the Bridge.
+- insert:
+    - id: gecho
+      name: dsh-gecho
+      config: {}
+    - id: mcp-gecho
+      name: '@deepseek-ai/dsh-mcp-client'
+      inject: [gecho]
+      config:
+        serverName: gecho
+        transport: stdio
+        command: node
+        args: !!js ctx.gecho.args
+        toolCallTimeoutMs: 330000
+        failOnStartupError: false

@@ -1,0 +1,20 @@
+{
+  "name": "gecho-bridge",
+  "interface": {
+    "displayName": "Gecho"
+  },
+  "plugins": [
+    {
+      "name": "gecho",
+      "source": {
+        "source": "local",
+        "path": "./plugins/gecho"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Research"
+    }
+  ]
+}

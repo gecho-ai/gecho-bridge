@@ -31,6 +31,7 @@
     "setup": "openclaw plugins install -l .",
     "sync:version": "node ./scripts/sync-version.js",
     "build:bundle": "node ./scripts/build-bundle.js",
+    "build:mcp-app-plugin": "node ./scripts/build-mcp-app-plugin.js",
     "bundle:stage": "bash ./scripts/publish-bundle-dist.sh stage",
     "bundle:publish": "bash ./scripts/publish-bundle-dist.sh publish",
     "bundle:stage:dist": "bash ./scripts/publish-bundle-dist.sh stage",
