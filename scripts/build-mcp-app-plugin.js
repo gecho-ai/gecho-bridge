@@ -5,7 +5,7 @@ const path = require("path");
 const esbuild = require("esbuild");
 
 // Codex 插件安装时会把插件目录复制到缓存，那里没有 node_modules。
-// 所以把 MCP 服务打成单文件，并把界面 HTML 放在同一目录（服务按 __dirname 读取）。
+// 所以把 MCP 服务和 Bridge 服务各打成单文件，并把界面 HTML 放在同一目录（服务按 __dirname 读取）。
 // 产物需要提交到仓库：通过 Git 安装插件时没有构建步骤。
 const projectRoot = path.resolve(__dirname, "..");
 // 每个宿主的适配层各带一份产物（安装时只复制各自的插件目录）。
@@ -17,8 +17,10 @@ async function build() {
   fs.mkdirSync(outDir, { recursive: true });
 
   await esbuild.build({
-    entryPoints: [path.join(projectRoot, "mcp-client.js")],
-    outfile: path.join(outDir, "mcp-app.cjs"),
+    // server.cjs 是 Bridge 服务，由 MCP 服务按所在目录找到并启动。
+    entryPoints: { "mcp-app": path.join(projectRoot, "mcp-client.js"), server: path.join(projectRoot, "server.js") },
+    outdir: outDir,
+    outExtension: { ".js": ".cjs" },
     bundle: true,
     platform: "node",
     format: "cjs",

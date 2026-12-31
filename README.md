@@ -294,7 +294,8 @@ If installation is successful, you should see `Status: loaded` and `MCP servers:
 ### 2. Note about the local background service
 - Gecho Bridge automatically starts a local service on demand so the MCP client can talk to the browser extension.
 - This service only listens on `127.0.0.1` and is expected to stay available while you use the plugin.
-- You can also manage it independently with `npm run server:start`, `npm run server:status`, and `npm run server:stop`.
+- You can also manage it independently with `npm run server:start`, `npm run server:status`, and `npm run server:stop`. It refuses to stop while tasks are running; add `-- --force` to stop it anyway.
+- Clients share one service: an older client uses a newer service that is already running, and a newer version replaces an older one only when it is idle. Clients at 1.1.38 or earlier do not follow this rule and still try to stop a service of a different version, so upgrade all of your clients together.
 - To run it after user login, use `npx gecho-bridge-server install`; remove the startup entry with `npx gecho-bridge-server uninstall`.
 - If Chrome or the extension was restarted and requests start failing, first run `openclaw gateway restart`, then try again.
 
@@ -343,7 +344,7 @@ npm run server
 **Using a development build of the extension:** Bridge only accepts connections from the Chrome Web Store version of Gecho. An unpacked build has a different ID, so register it once with `node bridge-service.js allow-extension <extension ID>`. The ID is shown on `chrome://extensions`; no restart is needed.
 
 **Two-layer architecture description:**
-- **Client layer** (`mcp-client.js`): The standard MCP STDIO integration layer, responsible for communicating with clients such as OpenClaw, Hermes, and Trae, and declaring the Tools specification.
+- **Client layer** (`mcp-client.js`): The standard MCP STDIO integration layer, responsible for communicating with clients such as OpenClaw, Hermes, and Trae, and declaring the Tools specification. See [`src/mcp/README.md`](src/mcp/README.md) (Chinese) for its structure and rules.
 - **Service layer** (`server.js`): The local resident service layer, responsible for communicating with the browser extension via WebSocket and executing the actual scraping and persistence. (Supports a Lazy Start mechanism and launches only when needed.)
 
 See [`docs/scheduled-flywheel-bridge.md`](docs/scheduled-flywheel-bridge.md) for scheduled flywheel APIs, standalone Bridge operation, and user-level login startup.

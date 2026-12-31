@@ -1,7 +1,7 @@
 {
   "name": "gecho",
-  "version": "0.2.0",
-  "description": "Gecho 工作台：在 Agent 对话里通过你自己的浏览器搜索 TikTok，并查看 Bridge 与扩展的连接状态。",
+  "version": "0.3.0",
+  "description": "Gecho：在 Agent 对话里用你自己的浏览器采集 TikTok、X、YouTube Shorts、Amazon 等平台的数据，自带工作台和本机 Bridge。",
   "author": {
     "name": "Gecho AI"
   },
@@ -12,11 +12,11 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Gecho",
-    "shortDescription": "在对话中用你的浏览器搜索 TikTok",
-    "longDescription": "通过本机 Gecho Bridge 和 Chrome 扩展，在你已登录的浏览器里采集 TikTok 搜索结果，并在对话内的工作台中查看。需要先在本机运行 Gecho Bridge 并连接浏览器扩展。",
+    "shortDescription": "用你的浏览器采集各平台数据",
+    "longDescription": "在你已登录的浏览器里采集 TikTok、X、YouTube Shorts、Facebook Reels、Amazon 等平台的数据，TikTok 搜索和洞察可以在对话内的工作台中查看。插件自带本机 Bridge 并自动启动，你只需要安装 Gecho Chrome 扩展。",
     "developerName": "Gecho AI",
     "category": "Research",
-    "capabilities": ["Read"],
+    "capabilities": ["Read", "Write"],
     "defaultPrompt": ["打开 Gecho", "用 Gecho 搜索 TikTok 上的 portable blender"]
   }
 }

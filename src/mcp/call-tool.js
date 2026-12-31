@@ -15,7 +15,7 @@ const { withCheckedCounts } = require("../../collect-limits");
 const { argumentNames, requiredArguments, toolNames } = require("../tools/definitions");
 const { insightPage, searchPage } = require("../tools/page-data");
 const { authStatus, login, loginBlock, openGecho } = require("./account");
-const { ensureServiceRunning, getServiceInfo, requestResult, restartServiceRunning } = require("./service-client");
+const { ensureServiceRunning, getServiceInfo, request } = require("../service/lifecycle");
 
 const COLLECT_TIMEOUT_MS = 900000; // 采集最长 10 分钟，另留等用户登录或验证的时间
 const STATUS_TIMEOUT_MS = 15000;
@@ -70,31 +70,26 @@ function toServiceRequest(toolName, args) {
   return { action: toolName, params: withCheckedCounts(toolName, applySocialSearchDefaults(toolName, args)) };
 }
 
-function shouldRestartServiceForError(message, toolName) {
-  const text = String(message || "");
-  if ((toolName === "tiktok_insight" || toolName === "tiktok_influencer" || toolName === "batch_collect" || toolName === "check_insight_status") && (text.includes("Not found") || text.includes("HTTP 404"))) {
-    return true;
-  }
-  return false;
+/** HTTP 错误状态也抛错。 */
+async function requestResult(pathname, options) {
+  const { statusCode, body } = await request(pathname, options);
+  if (statusCode >= 400) throw new Error(body.error || `HTTP ${statusCode}`);
+  return body;
 }
 
-function shouldRecoverServiceForError(message) {
-  const text = String(message || "");
-  return text.includes("communication error");
-}
-
-/** 服务不可用时启动或替换后重试一次。 */
-async function withServiceRecovery(toolName, send) {
+/** 先确保服务可用；调用途中服务退出时，启动后重试一次。 */
+async function withService(send) {
+  await ensureServiceRunning();
   try {
     return await send();
   } catch (error) {
-    if (shouldRestartServiceForError(error.message, toolName)) await restartServiceRunning();
-    else if (shouldRecoverServiceForError(error.message)) await ensureServiceRunning();
-    else throw error;
-    await wait(800);
+    if (!error.message.includes("communication error")) throw error;
+    await ensureServiceRunning();
     return send();
   }
 }
+
+const isMissingJob = (error) => /not found|HTTP 404/i.test(error.message);
 
 /** 任务刚创建时可能还查不到，短暂重试。 */
 async function requestJobStatus(jobId) {
@@ -102,7 +97,7 @@ async function requestJobStatus(jobId) {
     try {
       return await requestResult(`/async-status?jobId=${encodeURIComponent(jobId)}`, { timeoutMs: STATUS_TIMEOUT_MS });
     } catch (error) {
-      if (!/not found|HTTP 404/i.test(error.message) || attempt === 3) throw error;
+      if (!isMissingJob(error) || attempt === 3) throw error;
       await wait(700);
     }
   }
@@ -203,14 +198,15 @@ async function checkJob(args) {
   const jobId = typeof args?.jobId === "string" ? args.jobId.trim() : "";
   if (!jobId) return failure("❌ 参数错误: jobId 不能为空");
   try {
-    const job = await withServiceRecovery("check_insight_status", () => requestJobStatus(jobId));
+    const job = await withService(() => requestJobStatus(jobId));
     const result = await describeJob(jobId, job);
     if (job.action === "batch_collect") return result; // 批量任务没有对应的页面
     const failed = result.isError && job.status !== "error";
     const page = insightPage(jobId, failed ? { ...job, status: "error", error: result.content[0].text } : job);
     return { ...result, structuredContent: page };
   } catch (error) {
-    return failure(`❌ 状态查询故障: ${error.message}.`);
+    if (isMissingJob(error)) return failure(`❌ 找不到任务 [${jobId}]，可能已过期，请重新发起。`);
+    return failure(`❌ 状态查询故障: ${error.message}`);
   }
 }
 
@@ -382,7 +378,7 @@ async function collect(toolName, args, onProgress) {
     const blocked = await loginBlock(toolName);
     if (blocked) return blocked;
     const isAsyncTool = toolName === "tiktok_insight" || isBatchTool(toolName);
-    const serviceResponse = await withServiceRecovery(toolName, () => requestResult(isAsyncTool ? "/async-action" : "/search", {
+    const serviceResponse = await withService(() => requestResult(isAsyncTool ? "/async-action" : "/search", {
       method: "POST",
       body: { action: serviceRequest.action, ...serviceRequest.params },
       timeoutMs: COLLECT_TIMEOUT_MS
@@ -391,7 +387,7 @@ async function collect(toolName, args, onProgress) {
     const page = result.isError ? null : pageData(toolName, args, serviceResponse);
     return page ? { ...result, structuredContent: page } : result;
   } catch (error) {
-    return failure(`❌ 链路故障: ${error.message}.`);
+    return failure(`❌ 链路故障: ${error.message}`);
   } finally {
     stopHeartbeat();
   }

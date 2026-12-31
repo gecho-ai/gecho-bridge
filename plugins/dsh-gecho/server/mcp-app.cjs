@@ -19067,29 +19067,50 @@ var require_package = __commonJS({
   }
 });
 
-// data-dir.js
-var require_data_dir = __commonJS({
-  "data-dir.js"(exports2, module2) {
-    var os = require("os");
-    var path = require("path");
-    function getDefaultDataDir() {
-      if (process.platform === "darwin") {
-        return path.join(os.homedir(), "Library", "Application Support", "Gecho", "Bridge");
-      }
-      if (process.platform === "win32") {
-        const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
-        return path.join(localAppData, "Gecho", "Bridge");
-      }
-      const stateHome = process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state");
-      return path.join(stateHome, "gecho", "bridge");
+// src/service/compatibility.js
+var require_compatibility = __commonJS({
+  "src/service/compatibility.js"(exports2, module2) {
+    "use strict";
+    var path = require("node:path");
+    var SERVICE_PROTOCOL_VERSION = 2;
+    function parseVersion(version) {
+      const [release, ...prerelease] = String(version || "").split("+")[0].split("-");
+      return { release: release.split(".").map((part) => Number(part) || 0), prerelease: prerelease.join("-") };
     }
-    module2.exports = { getDefaultDataDir };
+    function compareVersions(a, b) {
+      const left = parseVersion(a);
+      const right = parseVersion(b);
+      for (let i = 0; i < 3; i += 1) {
+        const difference = (left.release[i] || 0) - (right.release[i] || 0);
+        if (difference) return difference;
+      }
+      if (left.prerelease === right.prerelease) return 0;
+      if (!left.prerelease) return 1;
+      if (!right.prerelease) return -1;
+      return left.prerelease.localeCompare(right.prerelease, "en", { numeric: true });
+    }
+    var samePath = (a, b) => Boolean(a && b) && path.resolve(String(a)) === path.resolve(String(b));
+    function isOutdated(info, own) {
+      const difference = compareVersions(own.version, info.packageVersion);
+      if (difference !== 0) return difference > 0;
+      if (own.dataDir && info.dataDir && !samePath(own.dataDir, info.dataDir)) return true;
+      return samePath(own.servicePath, info.servicePath) && own.sourceMtimeMs > Number(info.startedAt || 0) + 1e3;
+    }
+    function planService(info, own) {
+      if (!info) return "start";
+      const protocol = Number(info.serviceProtocolVersion || 0);
+      if (protocol > SERVICE_PROTOCOL_VERSION) return "upgrade";
+      const busy = Number(info.activeTasks || 0) > 0;
+      if (protocol < SERVICE_PROTOCOL_VERSION) return busy ? "wait" : "replace";
+      return !busy && isOutdated(info, own) ? "replace" : "use";
+    }
+    module2.exports = { SERVICE_PROTOCOL_VERSION, compareVersions, planService };
   }
 });
 
-// src/mcp/service-client.js
-var require_service_client = __commonJS({
-  "src/mcp/service-client.js"(exports2, module2) {
+// src/service/lifecycle.js
+var require_lifecycle = __commonJS({
+  "src/service/lifecycle.js"(exports2, module2) {
     "use strict";
     var fs = require("node:fs");
     var http = require("node:http");
@@ -19097,10 +19118,13 @@ var require_service_client = __commonJS({
     var cpModule = "child_process";
     var { spawn } = require(cpModule);
     var packageJson = require_package();
-    var { getDefaultDataDir } = require_data_dir();
+    var { SERVICE_PROTOCOL_VERSION, planService } = require_compatibility();
     var SERVICE_PATH = [path.join(__dirname, "server.cjs"), path.join(__dirname, "..", "..", "server.js")].find((file) => fs.existsSync(file)) || "";
-    var SERVICE_PROTOCOL_VERSION = 2;
     var CONTROL_TIMEOUT_MS = 1e3;
+    var POLL_INTERVAL_MS = 200;
+    var EXIT_GRACE_MS = 3e3;
+    var START_TIMEOUT_MS = Math.max(1e3, Number(process["env"].GECHO_SERVICE_START_TIMEOUT_MS || 1e4));
+    var wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     var isExternalService = () => Boolean(process["env"].GECHO_BRIDGE_URL);
     var serviceUrl = () => String(process["env"].GECHO_BRIDGE_URL || `http://127.0.0.1:${Number(process["env"].GECHO_HTTP_PORT || 18793)}`).replace(/\/$/, "");
     function request(pathname, { method = "GET", body, timeoutMs = CONTROL_TIMEOUT_MS } = {}) {
@@ -19132,111 +19156,106 @@ var require_service_client = __commonJS({
         req.end(body ? JSON.stringify(body) : void 0);
       });
     }
-    async function requestResult(pathname, options) {
-      const { statusCode, body } = await request(pathname, options);
-      if (statusCode >= 400) throw new Error(body.error || `HTTP ${statusCode}`);
-      return body;
-    }
     async function getServiceInfo() {
       const response = await request("/ping").catch(() => null);
-      return response?.ok ? response.body : null;
+      return response?.ok && response.body.status === "ok" ? response.body : null;
     }
-    async function checkServiceAlive() {
-      return !!await getServiceInfo();
-    }
-    function getExpectedDataDir() {
-      return process["env"].GECHO_DATA_DIR || getDefaultDataDir();
-    }
-    function getServiceSourceMtimeMs() {
+    var isUsable = (info) => Number(info?.serviceProtocolVersion || 0) === SERVICE_PROTOCOL_VERSION;
+    function sourceMtimeMs() {
       try {
         return Math.floor(fs.statSync(SERVICE_PATH).mtimeMs);
-      } catch (_e) {
+      } catch (_error) {
         return 0;
       }
     }
-    function isCurrentServiceCompatible(info) {
-      if (!info || info.status !== "ok") return false;
-      if (info.serviceProtocolVersion !== SERVICE_PROTOCOL_VERSION) return false;
-      if (info.packageVersion && info.packageVersion !== packageJson.version) return false;
-      const expectedDataDir = path.resolve(getExpectedDataDir());
-      if (info.dataDir && path.resolve(String(info.dataDir)) !== expectedDataDir) {
-        return false;
-      }
-      const serviceMtimeMs = getServiceSourceMtimeMs();
-      const startedAt = Number(info.startedAt || 0);
-      if (serviceMtimeMs && startedAt && serviceMtimeMs > startedAt + 1e3) {
-        return false;
-      }
-      return true;
+    var ownService = () => ({
+      version: packageJson.version,
+      servicePath: SERVICE_PATH,
+      sourceMtimeMs: sourceMtimeMs(),
+      dataDir: process["env"].GECHO_DATA_DIR || ""
+    });
+    function startError(message) {
+      return Object.assign(new Error(message), { code: "BRIDGE_SERVICE_START_FAILED" });
     }
-    async function requestShutdown() {
-      const response = await request("/shutdown", { method: "POST" }).catch(() => null);
-      return Boolean(response?.ok);
+    async function waitUntilStopped(timeoutMs = START_TIMEOUT_MS) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (!await getServiceInfo()) return true;
+        await wait(POLL_INTERVAL_MS);
+      }
+      return false;
     }
-    function startServiceDetached() {
-      const isWindows = process.platform === "win32";
+    async function spawnService() {
+      if (!SERVICE_PATH) throw startError("\u627E\u4E0D\u5230 Bridge \u670D\u52A1\u6587\u4EF6\uFF0C\u8BF7\u91CD\u65B0\u5B89\u88C5\u3002");
       const child = spawn(process.execPath, [SERVICE_PATH], {
-        // On Windows, detached creates a separate process group. It is unnecessary
-        // after unref() and has proved unreliable for the browser launched by this
-        // service when the parent is a desktop MCP host. Keep the Unix behaviour.
-        detached: !isWindows,
+        // Windows 上 detached 会另建进程组，由桌面宿主启动时打开浏览器不可靠；unref 已足够。
+        detached: process.platform !== "win32",
         stdio: "ignore",
         windowsHide: true,
         cwd: path.dirname(SERVICE_PATH)
       });
+      let exited = false;
+      child.once("exit", () => {
+        exited = true;
+      });
+      child.once("error", () => {
+        exited = true;
+      });
       child.unref();
-      return child;
-    }
-    async function waitForServiceDown() {
-      let retries = 10;
-      while (retries > 0) {
-        await new Promise((r) => setTimeout(r, 300));
-        if (!await checkServiceAlive()) {
-          return true;
+      let deadline = Date.now() + START_TIMEOUT_MS;
+      let exitSeen = false;
+      while (Date.now() < deadline) {
+        const info = await getServiceInfo();
+        if (isUsable(info)) return info;
+        if (exited && !exitSeen) {
+          exitSeen = true;
+          deadline = Math.min(deadline, Date.now() + EXIT_GRACE_MS);
         }
-        retries--;
+        await wait(POLL_INTERVAL_MS);
       }
-      return false;
+      if (exited) throw startError("Bridge \u542F\u52A8\u540E\u7ACB\u5373\u9000\u51FA\uFF0C\u672C\u673A\u7AEF\u53E3 18792 \u6216 18793 \u53EF\u80FD\u88AB\u5176\u4ED6\u7A0B\u5E8F\u5360\u7528\u3002");
+      throw startError("Bridge \u6CA1\u6709\u5728\u9884\u671F\u65F6\u95F4\u5185\u542F\u52A8\u3002");
     }
-    async function waitForServiceUp() {
-      let retries = 8;
-      while (retries > 0) {
-        await new Promise((r) => setTimeout(r, 800));
-        if (isCurrentServiceCompatible(await getServiceInfo())) {
-          return true;
-        }
-        retries--;
-      }
-      return false;
-    }
-    async function ensureServiceRunning2() {
-      if (isExternalService()) return;
-      if (!SERVICE_PATH) throw new Error("\u627E\u4E0D\u5230 Bridge \u670D\u52A1\u6587\u4EF6");
+    async function prepareService() {
       const info = await getServiceInfo();
-      if (isCurrentServiceCompatible(info)) {
-        return;
+      const plan = planService(info, ownService());
+      if (plan === "use") return { status: "already running", info };
+      if (plan === "upgrade") throw startError(`\u672C\u673A\u6B63\u5728\u8FD0\u884C\u66F4\u65B0\u7684 Bridge\uFF08${info.packageVersion || "\u672A\u77E5\u7248\u672C"}\uFF09\uFF0C\u8BF7\u5347\u7EA7\u8FD9\u91CC\u7684 Gecho \u540E\u91CD\u8BD5\u3002`);
+      if (plan === "wait") throw startError("\u65E7\u7248 Bridge \u6B63\u5728\u6267\u884C\u4EFB\u52A1\uFF0C\u7ED3\u675F\u540E\u4F1A\u81EA\u52A8\u66F4\u65B0\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+      if (plan === "replace") {
+        const response = await request("/shutdown", { method: "POST" }).catch(() => null);
+        if (response?.statusCode === 409 || !await waitUntilStopped()) {
+          const current = await getServiceInfo();
+          if (isUsable(current)) return { status: "already running", info: current };
+          if (current) throw startError("\u65E7\u7248 Bridge \u65E0\u6CD5\u9000\u51FA\uFF0C\u8BF7\u8FD0\u884C `npx -p @gecho-ai/gecho-bridge gecho-bridge-server restart`\u3002");
+        }
       }
-      if (info) {
-        await requestShutdown();
-        await waitForServiceDown();
-      }
-      startServiceDetached();
-      const ready = await waitForServiceUp();
-      if (!ready) {
-        throw new Error("Failed to start Service Layer.");
-      }
+      return { status: "started", info: await spawnService() };
     }
-    async function restartServiceRunning() {
-      if (isExternalService()) return;
-      await requestShutdown();
-      await waitForServiceDown();
-      startServiceDetached();
-      const ready = await waitForServiceUp();
-      if (!ready) {
-        throw new Error("Failed to restart Service Layer.");
-      }
+    var preparing = null;
+    function ensureServiceRunning2() {
+      if (isExternalService()) return Promise.resolve({ status: "external", info: null });
+      preparing ??= prepareService().finally(() => {
+        preparing = null;
+      });
+      return preparing;
     }
-    module2.exports = { ensureServiceRunning: ensureServiceRunning2, getServiceInfo, request, requestResult, restartServiceRunning };
+    async function stopService({ force = false } = {}) {
+      const info = await getServiceInfo();
+      if (!info) return { status: "not running" };
+      const response = await request(`/shutdown${force ? "?force=1" : ""}`, { method: "POST" }).catch(() => null);
+      if (response?.statusCode === 409) return { status: "busy", activeTasks: response.body.activeTasks, pid: info.pid || null };
+      const pid = Number(info.pid);
+      if (!await waitUntilStopped() && Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch (_error) {
+        }
+        await waitUntilStopped(3e3);
+      }
+      return { status: "stopped", pid: info.pid || null };
+    }
+    module2.exports = { ensureServiceRunning: ensureServiceRunning2, getServiceInfo, request, serviceUrl, stopService };
   }
 });
 
@@ -19244,7 +19263,8 @@ var require_service_client = __commonJS({
 var require_account = __commonJS({
   "src/mcp/account.js"(exports2, module2) {
     "use strict";
-    var { getServiceInfo, request } = require_service_client();
+    var { ensureServiceRunning: ensureServiceRunning2, getServiceInfo, request, serviceUrl } = require_lifecycle();
+    var { userActionMessage } = require_user_action();
     var AUTH_TIMEOUT_MS = 8e3;
     var webUrl = () => String(process["env"].GECHO_WEB_URL || "https://gecho.ai").replace(/\/$/, "");
     async function getAuthState(info) {
@@ -19272,6 +19292,12 @@ var require_account = __commonJS({
       offline: "\u6D4F\u89C8\u5668\u6269\u5C55\u672A\u8FDE\u63A5\uFF0C\u65E0\u6CD5\u67E5\u8BE2\u767B\u5F55\u72B6\u6001\u3002",
       unknown: "\u767B\u5F55\u72B6\u6001\u672A\u77E5\u3002"
     };
+    var AUTH_LABEL = {
+      logged_in: "Gecho \u8D26\u53F7\u5DF2\u767B\u5F55",
+      logged_out: "Gecho \u8D26\u53F7\u672A\u767B\u5F55",
+      unsupported: "\u6269\u5C55\u7248\u672C\u8F83\u65E7\uFF0C\u65E0\u6CD5\u67E5\u8BE2\u767B\u5F55\u72B6\u6001",
+      unknown: "\u767B\u5F55\u72B6\u6001\u672A\u77E5"
+    };
     var LOGIN_TOOLS = /* @__PURE__ */ new Set(["tiktok_insight", "tiktok_video", "tiktok_product"]);
     async function loginBlock(toolName) {
       if (!LOGIN_TOOLS.has(toolName)) return null;
@@ -19283,17 +19309,61 @@ var require_account = __commonJS({
         isError: true
       };
     }
+    var RECONNECT_WINDOW_MS = 2e4;
+    var RECONNECT_WAIT_MS = 12e3;
+    async function waitForReconnect(info) {
+      const usedBefore = Boolean(info?.lastConnectedBrowser || info?.extensionOnboarding?.completedAt);
+      if (!usedBefore || info.extensionConnected || Date.now() - Number(info.startedAt || 0) > RECONNECT_WINDOW_MS) return info;
+      const deadline = Date.now() + RECONNECT_WAIT_MS;
+      let current = info;
+      while (current && !current.extensionConnected && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        current = await getServiceInfo();
+      }
+      return current;
+    }
+    async function findNextStep({ info, auth, startError }) {
+      if (!info) {
+        return { code: "start_bridge", message: startError || `\u8FDE\u63A5\u4E0D\u4E0A Bridge\uFF08${serviceUrl()}\uFF09\uFF0C\u8BF7\u786E\u8BA4\u5B83\u6B63\u5728\u8FD0\u884C\u3002` };
+      }
+      if (!info.extensionConnected) {
+        const onboarding = await request("/onboarding/status").catch(() => null);
+        return {
+          code: "connect_extension",
+          message: "\u8BF7\u6253\u5F00\u88C5\u6709 Gecho \u6269\u5C55\u7684 Chrome\uFF1B\u8FD8\u6CA1\u6709\u5B89\u88C5\u7684\u8BDD\uFF0C\u5148\u4ECE\u5E94\u7528\u5546\u5E97\u5B89\u88C5\u3002\u8FDE\u63A5\u540E\u4F1A\u81EA\u52A8\u7EE7\u7EED\u3002",
+          url: String(onboarding?.body?.storeUrl || "")
+        };
+      }
+      const waiting = userActionMessage(info.userAction);
+      if (waiting) return { code: "platform_action", message: waiting };
+      if (auth.state === "logged_out") {
+        return { code: "login_gecho", message: "\u8BF7\u767B\u5F55 Gecho \u8D26\u53F7\u3002\u6D1E\u5BDF\u3001TikTok \u89C6\u9891\u8BE6\u60C5\u548C\u5546\u54C1\u8BE6\u60C5\u9700\u8981\u767B\u5F55\uFF0C\u5176\u4ED6\u91C7\u96C6\u53EF\u4EE5\u76F4\u63A5\u4F7F\u7528\u3002", url: auth.loginUrl };
+      }
+      return { code: "ready", message: "\u53EF\u4EE5\u5F00\u59CB\u91C7\u96C6\u3002\u67D0\u4E2A\u5E73\u53F0\u9700\u8981\u767B\u5F55\u6216\u9A8C\u8BC1\u65F6\uFF0C\u4F1A\u5728\u6D4F\u89C8\u5668\u91CC\u63D0\u793A\u3002" };
+    }
     async function openGecho() {
-      const info = await getServiceInfo();
+      let startError = "";
+      await ensureServiceRunning2().catch((error) => {
+        startError = error.message;
+      });
+      const info = startError ? null : await waitForReconnect(await getServiceInfo());
       const bridge = {
-        online: info?.status === "ok",
+        online: Boolean(info),
         extensionConnected: Boolean(info?.extensionConnected),
         browser: info?.lastConnectedBrowser || null,
         version: info?.packageVersion || null
       };
       const auth = await getAuthState(info);
-      const text = !bridge.online ? "Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0C\u4F46\u672C\u673A Bridge \u672A\u8FD0\u884C\u3002" : bridge.extensionConnected ? `Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0C\u6D4F\u89C8\u5668\u6269\u5C55\u5DF2\u8FDE\u63A5\uFF08${bridge.browser || "\u672A\u77E5\u6D4F\u89C8\u5668"}\uFF09\u3002${AUTH_SUMMARY[auth.state]}` : "Gecho \u5DE5\u4F5C\u53F0\u5DF2\u6253\u5F00\uFF0CBridge \u5DF2\u8FD0\u884C\uFF0C\u4F46\u6D4F\u89C8\u5668\u6269\u5C55\u5C1A\u672A\u8FDE\u63A5\u3002";
-      return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge, auth } };
+      const nextStep = await findNextStep({ info, auth, startError });
+      const status = [
+        `Bridge ${bridge.online ? "\u5DF2\u8FD0\u884C" : "\u672A\u8FD0\u884C"}`,
+        bridge.online && `\u6D4F\u89C8\u5668\u6269\u5C55${bridge.extensionConnected ? `\u5DF2\u8FDE\u63A5\uFF08${bridge.browser || "\u672A\u77E5\u6D4F\u89C8\u5668"}\uFF09` : "\u672A\u8FDE\u63A5"}`,
+        bridge.extensionConnected && AUTH_LABEL[auth.state]
+      ].filter(Boolean).join("\uFF0C");
+      const text = `Gecho \u5DE5\u4F5C\u53F0\uFF1A${status}\u3002
+\u4E0B\u4E00\u6B65\uFF1A${nextStep.message}${nextStep.url ? `
+${nextStep.url}` : ""}`;
+      return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge, auth, nextStep } };
     }
     async function authStatus() {
       const auth = await getAuthState();
@@ -19333,7 +19403,7 @@ var require_call_tool = __commonJS({
     var { argumentNames, requiredArguments, toolNames: toolNames2 } = require_definitions();
     var { insightPage, searchPage } = require_page_data();
     var { authStatus, login, loginBlock, openGecho } = require_account();
-    var { ensureServiceRunning: ensureServiceRunning2, getServiceInfo, requestResult, restartServiceRunning } = require_service_client();
+    var { ensureServiceRunning: ensureServiceRunning2, getServiceInfo, request } = require_lifecycle();
     var COLLECT_TIMEOUT_MS = 9e5;
     var STATUS_TIMEOUT_MS = 15e3;
     var HEARTBEAT_MS = 1e4;
@@ -19372,34 +19442,28 @@ var require_call_tool = __commonJS({
       assertRequiredText(toolName, args);
       return { action: toolName, params: withCheckedCounts(toolName, applySocialSearchDefaults(toolName, args)) };
     }
-    function shouldRestartServiceForError(message, toolName) {
-      const text = String(message || "");
-      if ((toolName === "tiktok_insight" || toolName === "tiktok_influencer" || toolName === "batch_collect" || toolName === "check_insight_status") && (text.includes("Not found") || text.includes("HTTP 404"))) {
-        return true;
-      }
-      return false;
+    async function requestResult(pathname, options) {
+      const { statusCode, body } = await request(pathname, options);
+      if (statusCode >= 400) throw new Error(body.error || `HTTP ${statusCode}`);
+      return body;
     }
-    function shouldRecoverServiceForError(message) {
-      const text = String(message || "");
-      return text.includes("communication error");
-    }
-    async function withServiceRecovery(toolName, send) {
+    async function withService(send) {
+      await ensureServiceRunning2();
       try {
         return await send();
       } catch (error) {
-        if (shouldRestartServiceForError(error.message, toolName)) await restartServiceRunning();
-        else if (shouldRecoverServiceForError(error.message)) await ensureServiceRunning2();
-        else throw error;
-        await wait(800);
+        if (!error.message.includes("communication error")) throw error;
+        await ensureServiceRunning2();
         return send();
       }
     }
+    var isMissingJob = (error) => /not found|HTTP 404/i.test(error.message);
     async function requestJobStatus(jobId) {
       for (let attempt = 1; ; attempt += 1) {
         try {
           return await requestResult(`/async-status?jobId=${encodeURIComponent(jobId)}`, { timeoutMs: STATUS_TIMEOUT_MS });
         } catch (error) {
-          if (!/not found|HTTP 404/i.test(error.message) || attempt === 3) throw error;
+          if (!isMissingJob(error) || attempt === 3) throw error;
           await wait(700);
         }
       }
@@ -19483,14 +19547,15 @@ ${partialHint(statusResult.meta)}` : "";
       const jobId = typeof args?.jobId === "string" ? args.jobId.trim() : "";
       if (!jobId) return failure("\u274C \u53C2\u6570\u9519\u8BEF: jobId \u4E0D\u80FD\u4E3A\u7A7A");
       try {
-        const job = await withServiceRecovery("check_insight_status", () => requestJobStatus(jobId));
+        const job = await withService(() => requestJobStatus(jobId));
         const result = await describeJob(jobId, job);
         if (job.action === "batch_collect") return result;
         const failed = result.isError && job.status !== "error";
         const page = insightPage(jobId, failed ? { ...job, status: "error", error: result.content[0].text } : job);
         return { ...result, structuredContent: page };
       } catch (error) {
-        return failure(`\u274C \u72B6\u6001\u67E5\u8BE2\u6545\u969C: ${error.message}.`);
+        if (isMissingJob(error)) return failure(`\u274C \u627E\u4E0D\u5230\u4EFB\u52A1 [${jobId}]\uFF0C\u53EF\u80FD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u53D1\u8D77\u3002`);
+        return failure(`\u274C \u72B6\u6001\u67E5\u8BE2\u6545\u969C: ${error.message}`);
       }
     }
     function describeResult(toolName, serviceRequest, serviceResponse) {
@@ -19640,7 +19705,7 @@ ${historyLine(serviceResponse.historyPath)}
         const blocked = await loginBlock(toolName);
         if (blocked) return blocked;
         const isAsyncTool = toolName === "tiktok_insight" || isBatchTool(toolName);
-        const serviceResponse = await withServiceRecovery(toolName, () => requestResult(isAsyncTool ? "/async-action" : "/search", {
+        const serviceResponse = await withService(() => requestResult(isAsyncTool ? "/async-action" : "/search", {
           method: "POST",
           body: { action: serviceRequest.action, ...serviceRequest.params },
           timeoutMs: COLLECT_TIMEOUT_MS
@@ -19649,7 +19714,7 @@ ${historyLine(serviceResponse.historyPath)}
         const page = result.isError ? null : pageData(toolName, args, serviceResponse);
         return page ? { ...result, structuredContent: page } : result;
       } catch (error) {
-        return failure(`\u274C \u94FE\u8DEF\u6545\u969C: ${error.message}.`);
+        return failure(`\u274C \u94FE\u8DEF\u6545\u969C: ${error.message}`);
       } finally {
         stopHeartbeat();
       }
@@ -38145,18 +38210,22 @@ var require_server3 = __commonJS({
 var { StdioServerTransport } = require_stdio2();
 var { callTool } = require_call_tool();
 var { createHttpServer, createMcpServer } = require_server3();
-var { ensureServiceRunning } = require_service_client();
+var { ensureServiceRunning } = require_lifecycle();
 var { toolNames } = require_definitions();
 var DEFAULT_HTTP_PORT = 18794;
+function startServiceInBackground() {
+  ensureServiceRunning().catch((error) => console.error(`gecho: ${error.message}`));
+}
 async function main(argv = process.argv.slice(2)) {
-  await ensureServiceRunning();
   if (!argv.includes("--http")) {
     await createMcpServer().connect(new StdioServerTransport());
+    startServiceInBackground();
     return;
   }
   const http = createHttpServer();
   http.listen(Number(process["env"].GECHO_MCP_APP_PORT ?? DEFAULT_HTTP_PORT), "127.0.0.1", () => {
     console.log(`Gecho MCP: http://127.0.0.1:${http.address().port}/mcp`);
+    startServiceInBackground();
   });
 }
 if (require.main === module) {

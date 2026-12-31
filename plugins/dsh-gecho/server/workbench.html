@@ -138,13 +138,21 @@
 
       <div class="banner" id="login-banner" hidden>
         <div>
-          <p id="login-title">登录 Gecho 后才能采集和洞察</p>
+          <p id="login-title">登录 Gecho 后可使用洞察和 TikTok 详情</p>
           <p class="sub" id="login-sub">将在浏览器打开 Gecho 官网登录（Google 或微信），完成后这里会自动更新。</p>
         </div>
         <button class="accent small" id="login-btn" type="button">
           <svg class="i" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg>
           去官网登录
         </button>
+      </div>
+
+      <div class="banner" id="step-banner" hidden>
+        <div>
+          <p id="step-title"></p>
+          <p class="sub" id="step-sub"></p>
+        </div>
+        <button class="accent small" id="step-btn" type="button" hidden>安装扩展</button>
       </div>
 
       <form id="form">
@@ -284,6 +292,25 @@
       if (next.state === "logged_in") { loginRequired = false; stopLoginWait(); }
       else if (next.state === "logged_out") loginRequired = true;
       renderStatus();
+    }
+
+    // ---- 首次使用的下一步 ----
+    const STEP_POLL_MS = 5000;
+    const stepTitles = { start_bridge: "Bridge 没有启动", connect_extension: "连接浏览器扩展", platform_action: "需要你在浏览器里处理" };
+    let stepTimer = null;
+    const stepDeadline = Date.now() + 10 * 60 * 1000;
+
+    /** 登录有单独的提示条；其余步骤显示在这里，并定时检查是否已完成。 */
+    function renderStep(step) {
+      const title = stepTitles[step?.code];
+      $("step-banner").hidden = !title;
+      clearTimeout(stepTimer);
+      if (!title) return;
+      $("step-title").textContent = title;
+      $("step-sub").textContent = step.message;
+      $("step-btn").hidden = !step.url;
+      $("step-btn").onclick = () => openLink(step.url);
+      if (Date.now() < stepDeadline) stepTimer = setTimeout(() => callTool("open_gecho", {}).catch(() => {}), STEP_POLL_MS);
     }
 
     let loginTimer = null;
@@ -467,6 +494,7 @@
       if (data?.kind === "status") {
         bridge = data.bridge;
         if (data.auth) applyAuth(data.auth); else renderStatus();
+        renderStep(data.nextStep);
       } else if (data?.kind === "search" && Array.isArray(data.items)) {
         $("query").value = data.query || $("query").value;
         renderItems(data.items);

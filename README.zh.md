@@ -299,7 +299,8 @@ openclaw plugins info @gecho-ai/gecho-bridge-bundle
 ### 2. 关于本地后台服务的说明
 - Gecho Bridge 会在需要时自动拉起本地服务，用来让 MCP 客户端和浏览器扩展通信。
 - 这个服务只监听 `127.0.0.1`，在你使用插件期间保持可用属于正常行为。
-- 也可以独立管理服务：`npm run server:start`、`npm run server:status`、`npm run server:stop`。
+- 也可以独立管理服务：`npm run server:start`、`npm run server:status`、`npm run server:stop`。有任务在执行时不会停止，加 `-- --force` 可强制停止。
+- 多个客户端共用一个服务：旧版客户端直接使用已在运行的新版服务，新版只在空闲时替换旧版。1.1.38 及更早的客户端没有这条规则，仍会尝试关闭版本不同的服务，建议把各客户端统一升级。
 - 如需用户登录后自动运行，可执行 `npx gecho-bridge-server install`；卸载启动项执行 `npx gecho-bridge-server uninstall`。
 - 如果你重启了 Chrome 或扩展，随后请求开始失败，先执行一次 `openclaw gateway restart`，再重试。
 
@@ -348,7 +349,7 @@ npm run server
 **使用开发版扩展：** Bridge 只接受 Chrome 应用商店版 Gecho 扩展的连接。加载已解压的扩展 ID 不同，需要用 `node bridge-service.js allow-extension <扩展 ID>` 登记一次。ID 可在 `chrome://extensions` 查看，不用重启 Bridge。
 
 **双层架构说明：**
-- **Client 层** (`mcp-client.js`)：标准 MCP STDIO 接入层，负责与 OpenClaw/Hermes/Trae 等客户端通信，并声明 Tools 规范。
+- **Client 层** (`mcp-client.js`)：标准 MCP STDIO 接入层，负责与 OpenClaw/Hermes/Trae 等客户端通信，并声明 Tools 规范。实现与规则见 [`src/mcp/README.md`](src/mcp/README.md)。
 - **Service 层** (`server.js`)：本地常驻服务层，负责与浏览器扩展通过 WebSocket 通信，执行实际抓取与落盘。（支持 Lazy Start 机制，仅在需要时自动拉起）。
 
 自动飞轮的定时任务接口、Bridge 独立运行和用户级开机启动说明见 [`docs/scheduled-flywheel-bridge.md`](docs/scheduled-flywheel-bridge.md)。

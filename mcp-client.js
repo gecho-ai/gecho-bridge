@@ -8,20 +8,26 @@
 const { StdioServerTransport } = require("@modelcontextprotocol/sdk/server/stdio.js");
 const { callTool } = require("./src/mcp/call-tool");
 const { createHttpServer, createMcpServer } = require("./src/mcp/server");
-const { ensureServiceRunning } = require("./src/mcp/service-client");
+const { ensureServiceRunning } = require("./src/service/lifecycle");
 const { toolNames } = require("./src/tools/definitions");
 
 const DEFAULT_HTTP_PORT = 18794;
 
+/** 先响应宿主再启动 Bridge，避免宿主等待超时；失败原因由 open_gecho 和采集工具告诉用户。 */
+function startServiceInBackground() {
+  ensureServiceRunning().catch((error) => console.error(`gecho: ${error.message}`));
+}
+
 async function main(argv = process.argv.slice(2)) {
-  await ensureServiceRunning();
   if (!argv.includes("--http")) {
     await createMcpServer().connect(new StdioServerTransport());
+    startServiceInBackground();
     return;
   }
   const http = createHttpServer();
   http.listen(Number(process["env"].GECHO_MCP_APP_PORT ?? DEFAULT_HTTP_PORT), "127.0.0.1", () => {
     console.log(`Gecho MCP: http://127.0.0.1:${http.address().port}/mcp`);
+    startServiceInBackground();
   });
 }
 

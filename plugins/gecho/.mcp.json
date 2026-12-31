@@ -5,7 +5,7 @@
       "args": ["./server/mcp-app.cjs", "--stdio"],
       "cwd": ".",
       "startup_timeout_sec": 15,
-      "tool_timeout_sec": 330
+      "tool_timeout_sec": 930
     }
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "dsh-gecho",
-  "version": "0.2.0",
-  "description": "Gecho for DeepSeek Harness: search TikTok through your own browser. Adds a sidebar panel and mounts the bundled Gecho MCP server over stdio via @deepseek-ai/dsh-mcp-client (model tools mcp__gecho__*). Requires the local Gecho Bridge and Chrome extension.",
+  "version": "0.3.0",
+  "description": "Gecho for DeepSeek Harness: collect TikTok, X, Amazon and more through your own browser. Adds a sidebar panel and mounts the bundled Gecho MCP server over stdio via @deepseek-ai/dsh-mcp-client (model tools mcp__gecho__*). Bundles the local Gecho Bridge; requires the Gecho Chrome extension.",
   "homepage": "https://github.com/gecho-ai/gecho-bridge",
   "repository": {
     "type": "git",

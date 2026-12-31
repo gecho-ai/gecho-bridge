@@ -41,7 +41,7 @@ const { ScheduledTaskScheduler } = require("./scheduled-task-scheduler");
 const WS_PORT = Number(process["env"].GECHO_WS_PORT || 18792);
 const HTTP_PORT = Number(process["env"].GECHO_HTTP_PORT || 18793);
 const ONBOARDING_PATH = "/onboarding";
-const SERVICE_PROTOCOL_VERSION = 2;
+const { SERVICE_PROTOCOL_VERSION } = require("./src/service/compatibility");
 const SERVICE_STARTED_AT = Date.now();
 const DEFAULT_DATA_DIR = getDefaultDataDir();
 const JOBS_DIR = process["env"].GECHO_DATA_DIR || DEFAULT_DATA_DIR;
@@ -109,6 +109,10 @@ let lastStoreOpenAt = 0;
 let lastOnboardingPageOpenAt = 0;
 let firstStartOnboardingOpenedAt = 0;
 let onboardingRuntime = { stage: "idle", updatedAt: Date.now() };
+/** 正在执行的同步采集；后台任务从 asyncJobs 统计。 */
+const activeCollections = new Set();
+// 只查状态，不打开页面，随时可以中断。
+const STATUS_ACTIONS = new Set(["get_auth_state", "get_collect_stats"]);
 const bridgeOwnedBrowserSessions = new Map();
 let bridgeBrowserSessionCounter = 1;
 const pendingRequests = new Map();
@@ -1807,6 +1811,13 @@ function initializeScheduledTaskRuntime() {
   console.log(`♻️ Restored scheduled flywheel tasks: ${scheduledTaskStore.list().length}`);
 }
 
+/** 正在执行的任务数。上次运行遗留的任务不算，它们不受本次关闭影响。 */
+function countActiveTasks() {
+  const jobs = [...asyncJobs.values()].filter((job) => job?.status === "running" && Number(job.startTime) >= SERVICE_STARTED_AT);
+  const scheduled = [...pendingRequests.keys()].filter((requestId) => requestId.startsWith("scheduled-"));
+  return jobs.length + scheduled.length + activeCollections.size;
+}
+
 function gracefulShutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -2329,6 +2340,7 @@ const server = http.createServer(async (req, res) => {
       sourceMtimeMs: getServiceSourceMtimeMs(),
       dataDir: JOBS_DIR,
       extensionConnected: isExtensionConnected(),
+      activeTasks: countActiveTasks(),
       userAction: findUserAction(pendingRequests.values()),
       lastConnectedBrowser: lastBrowserConnection?.browser || null,
       lastConnectedProfile: lastBrowserConnection?.profileId || null,
@@ -2463,7 +2475,11 @@ const server = http.createServer(async (req, res) => {
     return result.errorCode ? sendJson(res, { error: result.errorMessage || result.errorCode }, 502) : sendJson(res, result.data);
   }
 
-  if (req.method === "POST" && req.url === "/shutdown") {
+  if (req.method === "POST" && (req.url === "/shutdown" || req.url === "/shutdown?force=1")) {
+    const activeTasks = countActiveTasks();
+    if (activeTasks > 0 && req.url === "/shutdown") {
+      return sendJson(res, { error: `Bridge is running ${activeTasks} task(s)`, errorCode: "BRIDGE_BUSY", activeTasks }, 409);
+    }
     res.end(JSON.stringify({ status: "ok", message: "shutdown accepted" }));
     setTimeout(() => gracefulShutdown("remote_shutdown"), 20).unref?.();
     return;
@@ -2565,16 +2581,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     let bridgeBrowserSessionId = "";
+    const requestId = `svc-${Date.now()}-${requestIdCounter++}`;
     try {
       const payload = await readJsonBody(req);
       const action = payload.action;
-      
+      if (action && !STATUS_ACTIONS.has(action)) activeCollections.add(requestId);
+
       if (!action) {
         res.statusCode = 400;
         return res.end(JSON.stringify({ error: "Missing action" }));
       }
 
-      const requestId = `svc-${Date.now()}-${requestIdCounter++}`;
       const connection = await traceExtensionConnection(action, requestId);
       if (!connection.connected) {
         res.statusCode = 503;
@@ -2630,6 +2647,8 @@ const server = http.createServer(async (req, res) => {
     } catch (e) {
       releaseBridgeOwnedBrowser(bridgeBrowserSessionId, "sync_action_failed");
       sendJson(res, { error: e.message }, BODY_ERROR_STATUS[e.code] || 500);
+    } finally {
+      activeCollections.delete(requestId);
     }
   } else {
     res.statusCode = 404;
@@ -2637,7 +2656,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(HTTP_PORT, "127.0.0.1", () => {
+// 先占到 WebSocket 端口再占 HTTP 端口：多个宿主同时启动时，否则可能各占一个端口后全部退出。
+wss.once("listening", () => server.listen(HTTP_PORT, "127.0.0.1", () => {
   console.log(`🚀 TikTok Bridge Service Layer is running:`);
   console.log(`   - WebSocket (Extension): ws://127.0.0.1:${WS_PORT}`);
   console.log(`   - HTTP API (Client): http://127.0.0.1:${HTTP_PORT}`);
@@ -2657,7 +2677,7 @@ server.listen(HTTP_PORT, "127.0.0.1", () => {
     }
   }, 250);
   startupOnboardingTimer.unref?.();
-});
+}));
 
 process.on("SIGTERM", () => gracefulShutdown("sigterm"));
 process.on("SIGINT", () => gracefulShutdown("sigint"));

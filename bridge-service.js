@@ -2,11 +2,9 @@
 
 "use strict";
 
-const http = require("node:http");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
-const packageJson = require("./package.json");
 const { getDefaultDataDir } = require("./data-dir");
+const { ensureServiceRunning, getServiceInfo, serviceUrl, stopService } = require("./src/service/lifecycle");
 const { allowDevExtension } = require("./dev-extensions");
 const {
   getStartupStatus,
@@ -14,99 +12,22 @@ const {
   uninstallStartup
 } = require("./bridge-startup");
 
-const HTTP_PORT = Number(process.env.GECHO_HTTP_PORT || 18793);
-const SERVICE_BASE_URL = `http://127.0.0.1:${HTTP_PORT}`;
-const SERVICE_PATH = path.join(__dirname, "server.js");
-const SERVICE_PROTOCOL_VERSION = 2;
-const START_TIMEOUT_MS = Math.max(1000, Number(process.env.GECHO_SERVICE_START_TIMEOUT_MS || 10000));
-const POLL_INTERVAL_MS = 200;
-
-function requestJson(requestPath, method = "GET") {
-  return new Promise((resolve) => {
-    const request = http.request(`${SERVICE_BASE_URL}${requestPath}`, { method }, (response) => {
-      let body = "";
-      response.setEncoding("utf8");
-      response.on("data", (chunk) => { body += chunk; });
-      response.on("end", () => {
-        let parsed = {};
-        try { parsed = JSON.parse(body || "{}"); } catch (_error) {}
-        resolve({
-          ok: response.statusCode >= 200 && response.statusCode < 300,
-          statusCode: response.statusCode || 0,
-          body: parsed
-        });
-      });
-    });
-    request.on("error", () => resolve({ ok: false, statusCode: 0, body: {} }));
-    request.setTimeout(800, () => {
-      request.destroy();
-      resolve({ ok: false, statusCode: 0, body: {} });
-    });
-    request.end();
-  });
-}
-
 function expectedDataDir() {
   return path.resolve(process.env.GECHO_DATA_DIR || getDefaultDataDir());
 }
 
-function isCompatibleService(info) {
-  if (!info || info.status !== "ok") return false;
-  if (Number(info.serviceProtocolVersion || 0) !== SERVICE_PROTOCOL_VERSION) return false;
-  if (info.packageVersion && info.packageVersion !== packageJson.version) return false;
-  return !info.dataDir || path.resolve(String(info.dataDir)) === expectedDataDir();
-}
-
-async function getServiceInfo() {
-  const response = await requestJson("/ping");
-  return response.ok ? response.body : null;
-}
-
-async function waitForService({ running = true, timeoutMs = START_TIMEOUT_MS } = {}) {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt <= timeoutMs) {
-    const info = await getServiceInfo();
-    if (running ? isCompatibleService(info) : !info) return info;
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-  }
-  return null;
-}
-
-async function stopService() {
-  const info = await getServiceInfo();
-  if (!info) return { status: "not running" };
-
-  await requestJson("/shutdown", "POST");
-  const stopped = await waitForService({ running: false });
-  if (stopped === null && Number.isInteger(Number(info.pid)) && Number(info.pid) > 0) {
-    try { process.kill(Number(info.pid), "SIGTERM"); } catch (_error) {}
-    await waitForService({ running: false, timeoutMs: 3000 });
-  }
-  return { status: "stopped", pid: info.pid || null };
-}
-
 async function startService() {
-  const current = await getServiceInfo();
-  if (isCompatibleService(current)) {
-    return { status: "already running", pid: current.pid || null };
-  }
-  if (current) await stopService();
+  const { status, info } = await ensureServiceRunning();
+  return { status, pid: info?.pid || null };
+}
 
-  const child = spawn(process.execPath, [SERVICE_PATH], {
-    cwd: __dirname,
-    env: process.env,
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true
-  });
-  child.unref();
-  const started = await waitForService();
-  if (!started) {
-    const error = new Error("Bridge service did not become ready");
-    error.code = "BRIDGE_SERVICE_START_FAILED";
-    throw error;
-  }
-  return { status: "started", pid: started.pid || child.pid || null };
+/** 有任务在执行时不停止，返回 null。 */
+async function stopAndReport(argv) {
+  const result = await stopService({ force: argv.includes("--force") });
+  if (result.status !== "busy") return result;
+  process.stderr.write(`Bridge 正在执行 ${result.activeTasks} 个任务，没有停止。请等任务结束，或加 --force 强制停止。\n`);
+  process.exitCode = 1;
+  return null;
 }
 
 async function printStatus() {
@@ -115,7 +36,7 @@ async function printStatus() {
     process.stdout.write(`${JSON.stringify(info)}\n`);
     return true;
   }
-  process.stdout.write(`${JSON.stringify({ status: "not running", url: SERVICE_BASE_URL })}\n`);
+  process.stdout.write(`${JSON.stringify({ status: "not running", url: serviceUrl() })}\n`);
   return false;
 }
 
@@ -125,8 +46,8 @@ function printUsage() {
     "",
     "  start    Start the standalone local Bridge service",
     "  status   Print Bridge health and scheduler status",
-    "  stop     Stop the local Bridge service",
-    "  restart  Restart the local Bridge service",
+    "  stop     Stop the local Bridge service (refused while tasks run; add --force to stop anyway)",
+    "  restart  Restart the local Bridge service (same rule as stop)",
     "  install  Install a user-level login startup entry",
     "  uninstall Remove the user-level login startup entry",
     "  startup-status  Print login startup configuration status",
@@ -147,11 +68,12 @@ async function main(argv = process.argv.slice(2)) {
     return;
   }
   if (command === "stop") {
-    process.stdout.write(`${JSON.stringify(await stopService())}\n`);
+    const stopped = await stopAndReport(argv);
+    if (stopped) process.stdout.write(`${JSON.stringify(stopped)}\n`);
     return;
   }
   if (command === "restart") {
-    await stopService();
+    if (!(await stopAndReport(argv))) return;
     process.stdout.write(`${JSON.stringify(await startService())}\n`);
     return;
   }
@@ -186,7 +108,6 @@ if (require.main === module) {
 
 module.exports = {
   getServiceInfo,
-  isCompatibleService,
   main,
   startService,
   stopService

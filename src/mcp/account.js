@@ -3,7 +3,8 @@
 // Gecho 账号状态与工作台入口。
 // 登录发生在官网：官网把令牌同步给浏览器扩展，Bridge 与本服务从不接触令牌，这里只询问「是否已登录」。
 
-const { getServiceInfo, request } = require("./service-client");
+const { ensureServiceRunning, getServiceInfo, request, serviceUrl } = require("../service/lifecycle");
+const { userActionMessage } = require("../../user-action");
 
 const AUTH_TIMEOUT_MS = 8000;
 
@@ -41,6 +42,13 @@ const AUTH_SUMMARY = {
   unknown: "登录状态未知。"
 };
 
+const AUTH_LABEL = {
+  logged_in: "Gecho 账号已登录",
+  logged_out: "Gecho 账号未登录",
+  unsupported: "扩展版本较旧，无法查询登录状态",
+  unknown: "登录状态未知"
+};
+
 // 扩展会拒绝这些采集，洞察由后端完成，也需要账号。其余采集不登录也能用，不拦截。
 const LOGIN_TOOLS = new Set(["tiktok_insight", "tiktok_video", "tiktok_product"]);
 
@@ -56,21 +64,62 @@ async function loginBlock(toolName) {
   };
 }
 
+// 服务刚启动时，浏览器里的扩展需要约 10 秒才会重新连上。
+const RECONNECT_WINDOW_MS = 20000;
+const RECONNECT_WAIT_MS = 12000;
+
+async function waitForReconnect(info) {
+  const usedBefore = Boolean(info?.lastConnectedBrowser || info?.extensionOnboarding?.completedAt);
+  if (!usedBefore || info.extensionConnected || Date.now() - Number(info.startedAt || 0) > RECONNECT_WINDOW_MS) return info;
+  const deadline = Date.now() + RECONNECT_WAIT_MS;
+  let current = info;
+  while (current && !current.extensionConnected && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    current = await getServiceInfo();
+  }
+  return current;
+}
+
+/** 依次检查 Bridge、扩展、Gecho 账号和平台，只给出最靠前的一步。 */
+async function findNextStep({ info, auth, startError }) {
+  if (!info) {
+    return { code: "start_bridge", message: startError || `连接不上 Bridge（${serviceUrl()}），请确认它正在运行。` };
+  }
+  if (!info.extensionConnected) {
+    const onboarding = await request("/onboarding/status").catch(() => null);
+    return {
+      code: "connect_extension",
+      message: "请打开装有 Gecho 扩展的 Chrome；还没有安装的话，先从应用商店安装。连接后会自动继续。",
+      url: String(onboarding?.body?.storeUrl || "")
+    };
+  }
+  const waiting = userActionMessage(info.userAction);
+  if (waiting) return { code: "platform_action", message: waiting };
+  if (auth.state === "logged_out") {
+    return { code: "login_gecho", message: "请登录 Gecho 账号。洞察、TikTok 视频详情和商品详情需要登录，其他采集可以直接使用。", url: auth.loginUrl };
+  }
+  return { code: "ready", message: "可以开始采集。某个平台需要登录或验证时，会在浏览器里提示。" };
+}
+
 async function openGecho() {
-  const info = await getServiceInfo();
+  let startError = "";
+  await ensureServiceRunning().catch((error) => { startError = error.message; });
+  const info = startError ? null : await waitForReconnect(await getServiceInfo());
   const bridge = {
-    online: info?.status === "ok",
+    online: Boolean(info),
     extensionConnected: Boolean(info?.extensionConnected),
     browser: info?.lastConnectedBrowser || null,
     version: info?.packageVersion || null
   };
   const auth = await getAuthState(info);
-  const text = !bridge.online
-    ? "Gecho 工作台已打开，但本机 Bridge 未运行。"
-    : bridge.extensionConnected
-      ? `Gecho 工作台已打开，浏览器扩展已连接（${bridge.browser || "未知浏览器"}）。${AUTH_SUMMARY[auth.state]}`
-      : "Gecho 工作台已打开，Bridge 已运行，但浏览器扩展尚未连接。";
-  return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge, auth } };
+  const nextStep = await findNextStep({ info, auth, startError });
+  const status = [
+    `Bridge ${bridge.online ? "已运行" : "未运行"}`,
+    bridge.online && `浏览器扩展${bridge.extensionConnected ? `已连接（${bridge.browser || "未知浏览器"}）` : "未连接"}`,
+    bridge.extensionConnected && AUTH_LABEL[auth.state]
+  ].filter(Boolean).join("，");
+  const text = `Gecho 工作台：${status}。\n下一步：${nextStep.message}${nextStep.url ? `\n${nextStep.url}` : ""}`;
+  return { content: [{ type: "text", text }], structuredContent: { kind: "status", bridge, auth, nextStep } };
 }
 
 async function authStatus() {
