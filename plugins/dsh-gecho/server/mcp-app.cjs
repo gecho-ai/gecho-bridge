@@ -19765,10 +19765,11 @@ var require_definitions = __commonJS({
     var toolNames2 = TOOLS.map(({ name }) => name);
     var isPageOnly = ({ _meta }) => _meta?.ui?.visibility?.includes("model") === false;
     var listTools = ({ pages = true } = {}) => pages ? TOOLS : TOOLS.filter((tool) => !isPageOnly(tool));
+    var pageUri = (toolName) => TOOL_META[toolName]?.ui?.resourceUri;
     var inputSchema = (toolName) => TOOLS.find(({ name }) => name === toolName)?.inputSchema || {};
     var argumentNames = (toolName) => Object.keys(inputSchema(toolName).properties || {});
     var requiredArguments = (toolName) => inputSchema(toolName).required || [];
-    module2.exports = { LIST_TOOLS, WORKBENCH_URI, argumentNames, listTools, requiredArguments, toolNames: toolNames2 };
+    module2.exports = { LIST_TOOLS, WORKBENCH_URI, argumentNames, listTools, pageUri, requiredArguments, toolNames: toolNames2 };
   }
 });
 
@@ -39090,7 +39091,7 @@ var require_server3 = __commonJS({
     } = require_types();
     var packageJson = require_package();
     var { COVER_DOMAINS } = require_covers();
-    var { WORKBENCH_URI, listTools } = require_definitions();
+    var { WORKBENCH_URI, listTools, pageUri } = require_definitions();
     var { callTool: callTool2 } = require_call_tool();
     var PAGE_MIME_TYPE = "text/html;profile=mcp-app";
     var UI_EXTENSION = "io.modelcontextprotocol/ui";
@@ -39102,6 +39103,10 @@ var require_server3 = __commonJS({
     function supportsPages(mcp) {
       if (mcp.getClientCapabilities()?.extensions?.[UI_EXTENSION]) return true;
       return !TEXT_ONLY_CLIENTS.test(mcp.getClientVersion()?.name || "");
+    }
+    function withPage(toolName, result) {
+      const resourceUri = pageUri(toolName);
+      return resourceUri ? { ...result, _meta: { ...result._meta, ui: { resourceUri } } } : result;
     }
     function progressReporter({ _meta: meta }, sendNotification) {
       const progressToken = meta?.progressToken;
@@ -39119,7 +39124,7 @@ var require_server3 = __commonJS({
       mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools({ pages: supportsPages(mcp) }) }));
       mcp.setRequestHandler(CallToolRequestSchema, async ({ params }, { sendNotification }) => {
         const result = await callTool2(params.name, params.arguments, { onProgress: progressReporter(params, sendNotification) });
-        if (supportsPages(mcp)) return result;
+        if (supportsPages(mcp)) return withPage(params.name, result);
         const { structuredContent: _page, ...textResult } = result;
         return textResult;
       });

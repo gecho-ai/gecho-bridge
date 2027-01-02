@@ -35,6 +35,11 @@ async function build() {
     fs.cpSync(outDir, dir, { recursive: true });
   }
 
+  // DeepSeek Harness 只安装自己的目录，所以带一份共用 Skill。
+  const dshSkills = path.join(projectRoot, "plugins", "dsh-gecho", "skills");
+  fs.rmSync(dshSkills, { recursive: true, force: true });
+  fs.cpSync(path.join(projectRoot, "plugins", "gecho", "skills"), dshSkills, { recursive: true });
+
   console.log(`Built MCP App plugin server in ${outDirs.join(", ")}`);
 }
 

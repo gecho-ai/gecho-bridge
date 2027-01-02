@@ -21,6 +21,7 @@
     "lib/",
     "dist/",
     "server/",
+    "skills/",
     "cordis.patch.yml",
     "README.md"
   ],
@@ -30,9 +31,7 @@
     },
     "client": {
       "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-client-runtime"
-      ]
+      "inject": []
     }
   },
   "engines": {

@@ -325,8 +325,11 @@ const isPageOnly = ({ _meta }) => _meta?.ui?.visibility?.includes("model") === f
 /** 不支持页面的宿主看不到只给页面用的工具。 */
 const listTools = ({ pages = true } = {}) => (pages ? TOOLS : TOOLS.filter((tool) => !isPageOnly(tool)));
 
+/** 工具对应的页面；没有页面时返回 undefined。 */
+const pageUri = (toolName) => TOOL_META[toolName]?.ui?.resourceUri;
+
 const inputSchema = (toolName) => TOOLS.find(({ name }) => name === toolName)?.inputSchema || {};
 const argumentNames = (toolName) => Object.keys(inputSchema(toolName).properties || {});
 const requiredArguments = (toolName) => inputSchema(toolName).required || [];
 
-module.exports = { LIST_TOOLS, WORKBENCH_URI, argumentNames, listTools, requiredArguments, toolNames };
+module.exports = { LIST_TOOLS, WORKBENCH_URI, argumentNames, listTools, pageUri, requiredArguments, toolNames };

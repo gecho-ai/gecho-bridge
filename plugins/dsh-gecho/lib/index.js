@@ -27,6 +27,8 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 /** Absolute path of the bundled single-file server (built by `npm run build:mcp-app-plugin`). */
 export const SERVER_PATH = join(here, '..', 'server', 'mcp-app.cjs')
+/** Bundled Skill root, a copy of plugins/gecho/skills made by the same build. */
+export const SKILLS_DIR = join(here, '..', 'skills')
 const VIEW_PATH = join(here, '..', 'server', 'workbench.html')
 
 const MAX_BODY_BYTES = 64 * 1024
@@ -69,11 +71,16 @@ function loadCore() {
   return core
 }
 
-/** Same gate the other DSH plugins use: no `connection` service means reject. */
-function requestRejection(ctx, req) {
+/**
+ * Status to reject with, or a falsy value to allow. Fails closed.
+ * - DSH 0.1.5 - 0.2.x: the route asks `connection.requestRejection` itself.
+ * - DSH 0.3+: that method is gone; the web server authenticates `auth: 'required'`
+ *   routes first and passes the authenticated `peer` to the handler.
+ */
+function requestRejection(ctx, req, peer) {
   const connection = ctx.get?.('connection')
-  if (typeof connection?.requestRejection !== 'function') return 403
-  return connection.requestRejection({ headers: req.headers })
+  if (typeof connection?.requestRejection === 'function') return connection.requestRejection({ headers: req.headers })
+  return peer ? 0 : 403
 }
 
 async function route(req, res) {
@@ -104,6 +111,7 @@ export function apply(ctx) {
   // interpolated config with schemastery, which rejects frozen objects.
   ctx.provide(GECHO_SERVICE, {
     path: SERVER_PATH,
+    skillsDir: SKILLS_DIR,
     get args() {
       return [SERVER_PATH, '--stdio']
     },
@@ -113,9 +121,10 @@ export function apply(ctx) {
     c.effect(() => c.webServer.register({
       kind: 'prefix',
       path: '/gecho',
-      handler: async (req, res) => {
+      auth: 'required',
+      handler: async (req, res, peer) => {
         try {
-          const rejection = requestRejection(c, req)
+          const rejection = requestRejection(c, req, peer)
           if (rejection) return send(res, rejection, { error: '未授权' })
           await route(req, res)
         } catch (err) {

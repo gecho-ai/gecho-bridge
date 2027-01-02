@@ -1,11 +1,15 @@
 # dsh-gecho: the Gecho MCP server as a DeepSeek Harness bundle.
 #
-# Two rows:
+# Three rows:
 #   1. `gecho`      - this package's provider plugin. Exposes `ctx.gecho.args`
-#                     (path of the bundled server + `--stdio`).
+#                     (path of the bundled server + `--stdio`) and
+#                     `ctx.gecho.skillsDir` (the bundled Skill).
 #   2. `mcp-gecho`  - one @deepseek-ai/dsh-mcp-client instance that spawns the
 #                     bundled server over stdio and registers its tools as
 #                     mcp__gecho__* (open_gecho, tiktok_search, ...).
+#   3. `skill-gecho` - one @deepseek-ai/dsh-skill-filesystem instance that serves
+#                     only the bundled Skill; the user's own skill roots stay
+#                     with the profile's default provider.
 #
 # DSH does not render MCP Apps (ui:// resources), so only the text results are
 # used — every Gecho tool result is written to make sense without a UI.
@@ -29,3 +33,10 @@
         args: !!js ctx.gecho.args
         toolCallTimeoutMs: 930000
         failOnStartupError: false
+    - id: skill-gecho
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      inject: [gecho]
+      config:
+        providerName: gecho
+        includeDefaultRoots: false
+        customSkillDirs: !!js '[ctx.gecho.skillsDir]'

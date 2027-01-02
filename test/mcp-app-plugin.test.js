@@ -42,8 +42,33 @@ test("Claude Code installs the same plugin directory", () => {
   assert.ok(fs.existsSync(server.args[0].replace("${CLAUDE_PLUGIN_ROOT}", pluginDir)));
 });
 
+test("WorkBuddy installs the same plugin directory", async () => {
+  const marketplace = readJson(".codebuddy-plugin", "marketplace.json");
+  assert.equal(marketplace.name, "gecho-bridge");
+  const entry = marketplace.plugins.find((plugin) => plugin.name === "gecho");
+  assert.equal(path.join(root, entry.source), pluginDir);
+
+  const server = readJson("plugins", "gecho", ".codebuddy-plugin", "plugin.json").mcpServers.gecho;
+  const client = new Client({ name: "workbuddy", version: "0.0.0" });
+  try {
+    await client.connect(new StdioClientTransport({
+      command: server.command,
+      args: server.args.map((value) => value.replace("${CODEBUDDY_PLUGIN_ROOT}", pluginDir)),
+      env: { ...process.env, GECHO_BRIDGE_URL: "http://127.0.0.1:9" },
+    }));
+    assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), toolNames);
+    // WorkBuddy 要求结果也带页面地址；没有页面的工具不带。
+    const opened = await client.callTool({ name: "open_gecho", arguments: {} });
+    assert.equal(opened._meta.ui.resourceUri, "ui://gecho/workbench.html");
+    const listed = await client.callTool({ name: "list_results", arguments: {} });
+    assert.equal(listed._meta?.ui, undefined);
+  } finally {
+    await client.close();
+  }
+});
+
 test("every host package has the same version", () => {
-  const versions = [["gecho", ".codex-plugin", "plugin.json"], ["gecho", ".claude-plugin", "plugin.json"], ["claude-desktop", "manifest.json"], ["dsh-gecho", "package.json"]]
+  const versions = [["gecho", ".codex-plugin", "plugin.json"], ["gecho", ".claude-plugin", "plugin.json"], ["gecho", ".codebuddy-plugin", "plugin.json"], ["claude-desktop", "manifest.json"], ["dsh-gecho", "package.json"]]
     .map((file) => readJson("plugins", ...file).version);
   assert.equal(new Set(versions).size, 1, versions.join(", "));
 });
@@ -116,6 +141,20 @@ test("DeepSeek Harness bundle spawns its bundled server over stdio", async () =>
   assert.equal(read("plugins", "dsh-gecho", "server", "workbench.html"), read("src", "ui", "workbench.html"));
 });
 
+test("DeepSeek Harness bundle serves the shared skill", async () => {
+  const { SKILLS_DIR, apply } = await import(path.join(root, "plugins", "dsh-gecho", "lib", "index.js"));
+  let service;
+  apply({ logger: {}, provide: (_name, value) => { service = value; }, inject() {} });
+  assert.equal(service.skillsDir, SKILLS_DIR);
+  assert.equal(fs.readFileSync(path.join(SKILLS_DIR, "gecho", "SKILL.md"), "utf8"), read("plugins", "gecho", "skills", "gecho", "SKILL.md"),
+    "run `npm run build:mcp-app-plugin`");
+  assert.ok(readJson("plugins", "dsh-gecho", "package.json").files.includes("skills/"));
+  const patch = read("plugins", "dsh-gecho", "cordis.patch.yml");
+  assert.match(patch, /name: '@deepseek-ai\/dsh-skill-filesystem'/);
+  assert.match(patch, /includeDefaultRoots: false/);
+  assert.match(patch, /customSkillDirs: !!js '\[ctx\.gecho\.skillsDir\]'/);
+});
+
 test("DeepSeek Harness panel backend serves the view and runs tools behind the connection gate", async () => {
   process.env.GECHO_BRIDGE_URL = "http://127.0.0.1:9"; // nothing listens: Bridge reported offline
   const { apply } = await import(path.join(root, "plugins", "dsh-gecho", "lib", "index.js"));
@@ -134,10 +173,10 @@ test("DeepSeek Harness panel backend serves the view and runs tools behind the c
       }),
     };
     apply(registry);
-    return async (method, url, body) => {
+    return async (method, url, body, peer) => {
       const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, url, headers: {} });
       const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k] = v; }, end(data) { this.body = data; this.headersSent = true; } };
-      await handler(req, res);
+      await handler(req, res, peer);
       return res;
     };
   }
@@ -159,6 +198,10 @@ test("DeepSeek Harness panel backend serves the view and runs tools behind the c
   assert.equal(denied.statusCode, 401);
   const noGate = await setup(undefined)("GET", "/gecho/view");
   assert.equal(noGate.statusCode, 403);
+  // DSH 0.3+：connection 没有 requestRejection，由 webServer 鉴权后传入 peer。
+  const current = setup({});
+  assert.equal((await current("GET", "/gecho/view", undefined, { principal: {} })).statusCode, 200);
+  assert.equal((await current("GET", "/gecho/view")).statusCode, 403);
   delete process.env.GECHO_BRIDGE_URL;
 });
 

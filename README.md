@@ -206,6 +206,19 @@ claude mcp add gecho-bridge -- npx -y @gecho-ai/gecho-bridge@latest
 - After adding, use `claude mcp list` to verify the server is registered.
 - Restart Claude Code if the MCP tools don't appear immediately.
 
+### Option 5: Install the Plugin in Tencent WorkBuddy / CodeBuddy
+The plugin includes the Bridge and usage instructions (requires Node.js 20 or later):
+```text
+/plugin marketplace add gecho-ai/gecho-bridge
+/plugin install gecho@gecho-bridge
+```
+
+### Option 6: Install the Plugin in DeepSeek Harness
+Clone this repository, install with an absolute path, then restart the profile:
+```bash
+dsh plugin --profile web add /path/to/gecho-bridge/plugins/dsh-gecho
+```
+
 ---
 
 ## 🏁 Quick Start & Common Workflows

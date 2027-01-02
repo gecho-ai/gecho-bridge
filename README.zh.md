@@ -211,6 +211,19 @@ claude mcp add gecho-bridge -- npx -y @gecho-ai/gecho-bridge@latest
 - 添加完成后，使用 `claude mcp list` 验证服务是否注册成功。
 - 如果 MCP 工具没有立即出现，请重启 Claude Code。
 
+### 方式五：在腾讯 WorkBuddy / CodeBuddy 中安装插件
+插件自带 Bridge 和使用说明（电脑上需要有 Node.js 20 或更新版本）：
+```text
+/plugin marketplace add gecho-ai/gecho-bridge
+/plugin install gecho@gecho-bridge
+```
+
+### 方式六：在 DeepSeek Harness 中安装插件
+先克隆本仓库，再用绝对路径安装，然后重启该 profile：
+```bash
+dsh plugin --profile web add /path/to/gecho-bridge/plugins/dsh-gecho
+```
+
 ---
 
 ## 🏁 快速开始与常见流程

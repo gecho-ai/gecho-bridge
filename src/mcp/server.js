@@ -15,7 +15,7 @@ const {
 } = require("@modelcontextprotocol/sdk/types.js");
 const packageJson = require("../../package.json");
 const { COVER_DOMAINS } = require("../results/covers");
-const { WORKBENCH_URI, listTools } = require("../tools/definitions");
+const { WORKBENCH_URI, listTools, pageUri } = require("../tools/definitions");
 const { callTool } = require("./call-tool");
 
 const PAGE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -36,6 +36,12 @@ function supportsPages(mcp) {
   return !TEXT_ONLY_CLIENTS.test(mcp.getClientVersion()?.name || "");
 }
 
+/** WorkBuddy 靠结果里的 resourceUri 找到页面，只写在工具定义上不够。 */
+function withPage(toolName, result) {
+  const resourceUri = pageUri(toolName);
+  return resourceUri ? { ...result, _meta: { ...result._meta, ui: { resourceUri } } } : result;
+}
+
 function progressReporter({ _meta: meta }, sendNotification) {
   const progressToken = meta?.progressToken;
   if (progressToken === undefined) return undefined;
@@ -53,7 +59,7 @@ function createMcpServer() {
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools({ pages: supportsPages(mcp) }) }));
   mcp.setRequestHandler(CallToolRequestSchema, async ({ params }, { sendNotification }) => {
     const result = await callTool(params.name, params.arguments, { onProgress: progressReporter(params, sendNotification) });
-    if (supportsPages(mcp)) return result;
+    if (supportsPages(mcp)) return withPage(params.name, result);
     const { structuredContent: _page, ...textResult } = result;
     return textResult;
   });
