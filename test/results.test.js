@@ -41,6 +41,9 @@ const textOf = (result) => result.content.map(({ text }) => text).join("\n");
 test("items from every platform become the same few fields; missing counts stay empty", () => {
   const video = toEntity({ id: 1, title: "V", author: "a", playCount: 9, likeCount: 0, commentCount: 0, countEvidence: { commentCount: { status: "missing" } }, videoUrl: "https://t.co/v" }, 0, "tiktok_search");
   assert.deepEqual([video.kind, video.metrics.plays, video.metrics.likes, video.metrics.comments, video.metrics.shares], ["content", 9, 0, null, null]);
+  const untitled = toEntity({ id: 2, title: "", author: "a", authorName: "A", playCount: 9, authorFollowerCount: 5, videoUrl: "https://t.co/v" }, 0, "tiktok_search");
+  assert.deepEqual([untitled.kind, untitled.title, untitled.metrics.plays], ["content", "", 9], "a video without a caption is not an account");
+  assert.equal(toEntity({ nickname: "N", followerCount: 5, likeCount: 3 }, 0, "tiktok_influencer").kind, "account");
   assert.equal(toEntity({ text: "post", url: "https://x.com/a/status/1", videoUrl: "https://video.twimg.com/a.mp4" }, 0, "x_search").url, "https://x.com/a/status/1");
   assert.equal(toEntity({ product_id: 5, product_name: "P", cover_image_url: "https://i/p.jpg" }, 0, "tiktok_shop_search").kind, "product");
   assert.equal(toEntity({ author: "a", rating: 5, body: "Nice" }, 0, "amazon_reviews").kind, "comment");

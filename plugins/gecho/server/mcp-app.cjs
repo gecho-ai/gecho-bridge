@@ -18698,6 +18698,7 @@ var require_entities = __commonJS({
       account: ["followers", "likes"],
       comment: ["rating", "likes", "score"]
     };
+    var CONTENT_FIELDS = ["title", "text", "body", "videoUrl", "video_url", "video_id", ...METRICS.plays.fields, "publishedAt"];
     var isPresent = (value) => value !== void 0 && value !== null && value !== "";
     var pick = (item, names) => item[names.find((name) => isPresent(item[name]))];
     var HTML_ENTITIES = { "&lt;": "<", "&gt;": ">", "&amp;": "&" };
@@ -18728,7 +18729,7 @@ var require_entities = __commonJS({
       if (!item || typeof item !== "object" || item.error === true || /insight|semrush|ahrefs/.test(action)) return "";
       if (/_reviews$/.test(action) || Number(item.depth) > 0 || item.role && item.role !== "main") return "comment";
       if (isPresent(item.asin) || isPresent(item.price) || isPresent(item.productUrl) || isPresent(item.product_id)) return "product";
-      if (isPresent(item.title) || isPresent(item.text) || isPresent(item.body)) return "content";
+      if (isPresent(pick(item, CONTENT_FIELDS))) return "content";
       return isPresent(pick(item, METRICS.followers.fields)) ? "account" : "";
     }
     function toEntity(item, index, action = "") {

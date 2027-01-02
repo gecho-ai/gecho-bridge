@@ -23,6 +23,7 @@ const KIND_METRICS = {
   comment: ["rating", "likes", "score"]
 };
 
+const CONTENT_FIELDS = ["title", "text", "body", "videoUrl", "video_url", "video_id", ...METRICS.plays.fields, "publishedAt"];
 const isPresent = (value) => value !== undefined && value !== null && value !== "";
 const pick = (item, names) => item[names.find((name) => isPresent(item[name]))];
 /** X 返回的正文带有这三种转义。 */
@@ -62,7 +63,8 @@ function kindOf(item, action) {
   if (!item || typeof item !== "object" || item.error === true || /insight|semrush|ahrefs/.test(action)) return "";
   if (/_reviews$/.test(action) || Number(item.depth) > 0 || (item.role && item.role !== "main")) return "comment";
   if (isPresent(item.asin) || isPresent(item.price) || isPresent(item.productUrl) || isPresent(item.product_id)) return "product";
-  if (isPresent(item.title) || isPresent(item.text) || isPresent(item.body)) return "content";
+  // 视频和帖子可以没有标题，但会带作者的粉丝数，不能因此当成账号。
+  if (isPresent(pick(item, CONTENT_FIELDS))) return "content";
   return isPresent(pick(item, METRICS.followers.fields)) ? "account" : "";
 }
 
