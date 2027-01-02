@@ -3,7 +3,8 @@
 // Registers a "Gecho" entry in the sidebar and a main-area panel that hosts the
 // unchanged MCP App workbench page in a sandboxed iframe. The panel plays the
 // MCP Apps *host* role for that page: it answers `ui/initialize`, forwards
-// `tools/call` to the host half (`POST gecho/tools/call`), and opens links.
+// `tools/call` to the host half (`POST gecho/tools/call`), opens links, and turns
+// `ui/message` into a conversation draft.
 // All logic stays in the tools; this file is only a thin shell.
 window.__ModuleLoader__.load({id:"dsh-gecho",factory:(require)=>{
 const module={exports:{}};
@@ -24,7 +25,16 @@ async function callHost(params){
   return body;
 }
 
-function GechoPanel(){
+// Puts the page's message into a conversation draft; the user reviews and sends it.
+// `uiWorkspace` is optional: without it the page tells the user what to say instead.
+function draftMessage(ctx,params){
+  const text=(Array.isArray(params?.content)?params.content:[]).filter(b=>b?.type==="text").map(b=>b.text).join("\n").trim();
+  const workspace=ctx.get("uiWorkspace");
+  if(!text||typeof workspace?.startSession!=="function") throw new Error("Cannot open a conversation draft");
+  workspace.startSession(undefined,{prompt:text,whenDraftExists:"append"});
+}
+
+function GechoPanel({ctx}){
   const frameRef=React.useRef(null);
   const [html,setHtml]=React.useState(null);
   const [error,setError]=React.useState(null);
@@ -48,6 +58,9 @@ function GechoPanel(){
       }else if(msg.method==="tools/call"){
         try{ reply({id:msg.id,result:await callHost(msg.params)}); }
         catch(e){ reply({id:msg.id,error:{code:-32000,message:String(e.message||e)}}); }
+      }else if(msg.method==="ui/message"){
+        try{ draftMessage(ctx,msg.params); reply({id:msg.id,result:{}}); }
+        catch(e){ reply({id:msg.id,error:{code:-32000,message:String(e.message||e)}}); }
       }else if(msg.method==="ui/request-display-mode"){
         reply({id:msg.id,result:{mode:"fullscreen"}}); // the panel is always the large view
       }else if(msg.method==="ui/open-link"){
@@ -70,7 +83,8 @@ function GechoPanel(){
 }
 
 function apply(ctx){
-  ctx.slots.inject("main",()=>ctx.slots.register({name:"main",key:PANEL_ID},GechoPanel));
+  const Panel=()=>h(GechoPanel,{ctx});
+  ctx.slots.inject("main",()=>ctx.slots.register({name:"main",key:PANEL_ID},Panel));
   ctx.effect(()=>{
     let dispose=ctx.slots.inject("sidebar.panellist",()=>ctx.slots.register(
       {name:"sidebar.panellist",id:PANEL_ID,order:6,label:()=>"Gecho"},GechoIcon));

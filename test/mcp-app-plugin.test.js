@@ -227,3 +227,52 @@ test("DeepSeek Harness client half is a loadable module that registers the sideb
   assert.deepEqual(registered.map((entry) => entry.name), ["main", "sidebar.panellist"]);
   assert.equal(registered[1].label(), "Gecho");
 });
+
+test("DeepSeek Harness does not list the page-only tools", async () => {
+  const client = new Client({ name: "dsh-mcp-client", version: "0.0.1" });
+  try {
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: [path.join(root, "plugins", "dsh-gecho", "server", "mcp-app.cjs"), "--stdio"],
+      env: { ...process.env, GECHO_BRIDGE_URL: "http://127.0.0.1:9" },
+    }));
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    assert.deepEqual(names, listTools({ pages: false }).map((tool) => tool.name));
+    assert.ok(!names.includes("save_selection"));
+    const opened = await client.callTool({ name: "open_gecho", arguments: {} });
+    assert.ok(opened.structuredContent, "programmatic callers still get the data");
+  } finally {
+    await client.close();
+  }
+});
+
+test("DeepSeek Harness panel turns a page message into a conversation draft", async () => {
+  const frame = { sent: [], postMessage(message) { this.sent.push(message); } };
+  let onMessage;
+  const React = {
+    createElement: (type, props) => (typeof type === "function" ? type(props) : { type, props }),
+    useRef: () => ({ current: { contentWindow: frame } }),
+    useState: () => ["<html>", () => {}],
+    useEffect: (effect) => { effect(); },
+  };
+  let loaded;
+  const window = { __ModuleLoader__: { load: (entry) => { loaded = entry; } }, addEventListener: (_type, fn) => { onMessage = fn; } };
+  new Function("window", "fetch", read("plugins", "dsh-gecho", "dist", "client.js"))(window, async () => ({ ok: true, text: async () => "" }));
+
+  async function sendMessage(uiWorkspace) {
+    let Panel;
+    loaded.factory(() => React).apply({
+      get: (name) => (name === "uiWorkspace" ? uiWorkspace : undefined),
+      slots: { inject: (_slot, fn) => fn(), register: (entry, component) => { if (entry.name === "main") Panel = component; return () => {}; } },
+      effect: (fn) => fn(),
+    });
+    Panel();
+    await onMessage({ source: frame, data: { jsonrpc: "2.0", id: 1, method: "ui/message", params: { role: "user", content: [{ type: "text", text: "分析勾选" }] } } });
+    return frame.sent.pop();
+  }
+
+  const calls = [];
+  assert.deepEqual((await sendMessage({ startSession: (...args) => calls.push(args) })).result, {});
+  assert.deepEqual(calls, [[undefined, { prompt: "分析勾选", whenDraftExists: "append" }]]);
+  assert.ok((await sendMessage(undefined)).error, "the page falls back to telling the user what to say");
+});
