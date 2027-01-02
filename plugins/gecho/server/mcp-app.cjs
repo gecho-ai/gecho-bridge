@@ -20147,6 +20147,7 @@ var require_account = __commonJS({
     var { ensureServiceRunning: ensureServiceRunning2, getServiceInfo, request, serviceUrl } = require_lifecycle();
     var { userActionMessage } = require_user_action();
     var AUTH_TIMEOUT_MS = 8e3;
+    var AVATAR_DOMAINS = ["https://frontend-chrome-tiktok-bucket.tos-cn-beijing.volces.com"];
     var webUrl = () => String(process["env"].GECHO_WEB_URL || "https://gecho.ai").replace(/\/$/, "");
     async function getAuthState(info) {
       const base = { state: "unknown", loggedIn: false, avatarUrl: "", loginUrl: webUrl() };
@@ -20269,7 +20270,7 @@ ${nextStep.url}` : ""}`;
         structuredContent: { kind: "auth", ...auth, loginRequested: true }
       };
     }
-    module2.exports = { authStatus, login, loginBlock, openGecho };
+    module2.exports = { AVATAR_DOMAINS, authStatus, login, loginBlock, openGecho };
   }
 });
 
@@ -39092,6 +39093,7 @@ var require_server3 = __commonJS({
     var packageJson = require_package();
     var { COVER_DOMAINS } = require_covers();
     var { WORKBENCH_URI, listTools, pageUri } = require_definitions();
+    var { AVATAR_DOMAINS } = require_account();
     var { callTool: callTool2 } = require_call_tool();
     var PAGE_MIME_TYPE = "text/html;profile=mcp-app";
     var UI_EXTENSION = "io.modelcontextprotocol/ui";
@@ -39142,7 +39144,7 @@ var require_server3 = __commonJS({
             mimeType: PAGE_MIME_TYPE,
             text: readWorkbench(),
             // 数据都经 tools/call 回到本服务，页面不能自己发请求；只允许显示各平台的封面图。
-            _meta: { ui: { prefersBorder: true, csp: { resourceDomains: COVER_DOMAINS } }, "openai/ui": DISPLAY_MODES }
+            _meta: { ui: { prefersBorder: true, csp: { resourceDomains: [...COVER_DOMAINS, ...AVATAR_DOMAINS] } }, "openai/ui": DISPLAY_MODES }
           }]
         };
       });

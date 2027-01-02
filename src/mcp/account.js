@@ -8,6 +8,9 @@ const { userActionMessage } = require("../../user-action");
 
 const AUTH_TIMEOUT_MS = 8000;
 
+/** 账号头像所在的域名，页面只能加载名单内的图片。 */
+const AVATAR_DOMAINS = ["https://frontend-chrome-tiktok-bucket.tos-cn-beijing.volces.com"];
+
 const webUrl = () => String(process["env"].GECHO_WEB_URL || "https://gecho.ai").replace(/\/$/, "");
 
 /** 返回 logged_in / logged_out / unsupported（扩展版本较旧）/ offline / unknown。 */
@@ -148,4 +151,4 @@ async function login() {
   };
 }
 
-module.exports = { authStatus, login, loginBlock, openGecho };
+module.exports = { AVATAR_DOMAINS, authStatus, login, loginBlock, openGecho };

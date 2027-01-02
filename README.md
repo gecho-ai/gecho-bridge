@@ -207,7 +207,13 @@ claude mcp add gecho-bridge -- npx -y @gecho-ai/gecho-bridge@latest
 - Restart Claude Code if the MCP tools don't appear immediately.
 
 ### Option 5: Install the Plugin in Tencent WorkBuddy / CodeBuddy
-The plugin includes the Bridge and usage instructions (requires Node.js 20 or later):
+The plugin includes the Bridge and usage instructions.
+
+- WorkBuddy desktop: open 专家·技能·连接器 → 技能 → 套件 (Experts/Skills/Connectors → Skills → Suites), click the `+` on the right,
+  enter `gecho-ai/gecho-bridge` as the marketplace source (or the absolute path of a local clone), then install `gecho` under
+  `gecho-bridge`. Start a new task and say "Open Gecho".
+- CodeBuddy CLI (requires Node.js 20 or later):
+
 ```text
 /plugin marketplace add gecho-ai/gecho-bridge
 /plugin install gecho@gecho-bridge

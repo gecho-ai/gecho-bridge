@@ -96,8 +96,8 @@
 
     ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
     body[data-mode="fullscreen"] ol { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-    body[data-mode="inline"] #results li:nth-child(n+4) { display: none; }
-    body[data-mode="inline"] #insight-cards .card:nth-child(n+3) { display: none; }
+    body[data-mode="inline"]:not([data-expanded]) #results li:nth-child(n+4) { display: none; }
+    body[data-mode="inline"]:not([data-expanded]) #insight-cards .card:nth-child(n+3) { display: none; }
     li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
     .title { overflow-wrap: anywhere; margin: 0 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; }
     .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); align-items: center; }
@@ -114,7 +114,7 @@
     .videos { display: grid; gap: 6px; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); }
     .video { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
     .video span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    body[data-mode="inline"] .video:nth-child(n+3) { display: none; }
+    body[data-mode="inline"]:not([data-expanded]) .video:nth-child(n+3) { display: none; }
 
     .toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     .toolbar .group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
@@ -132,8 +132,8 @@
     h3.sub { margin: 14px 0 0; font-size: 13px; font-weight: 600; }
 
     .more { margin-top: 8px; text-align: center; }
-    body[data-mode="fullscreen"] .more[data-inline] { display: none; }
-    body[data-mode="inline"] #load-more { display: none; }
+    body[data-mode="fullscreen"] .more[data-inline], body[data-expanded] .more[data-inline] { display: none; }
+    body[data-mode="inline"]:not([data-expanded]) #load-more { display: none; }
     .spin { animation: spin 1s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
     /* Codex 的侧栏会报告自己是大页，但宽度只有四百多像素。 */
@@ -244,6 +244,7 @@
     let nextId = 1;
     let busy = false;
     let mode = "inline";
+    let expanded = false;
     let auth = null;
     let loginRequired = false;
 
@@ -294,21 +295,33 @@
       if (next !== "inline" && next !== "fullscreen") return;
       mode = next;
       document.body.dataset.mode = next;
-      $("app-sub").textContent = next === "fullscreen" ? "工作台（大页）" : "工作台";
-      $("expand").title = next === "fullscreen" ? "收起为小窗" : "在大页中打开";
-      $("expand-icon").innerHTML = next === "fullscreen"
+      if (next === "fullscreen") expanded = false;
+      renderExpand();
+    }
+
+    function renderExpand() {
+      const fullscreen = mode === "fullscreen";
+      const open = fullscreen || expanded;
+      document.body.toggleAttribute("data-expanded", expanded);
+      $("app-sub").textContent = fullscreen ? "工作台（大页）" : "工作台";
+      $("expand").title = open ? "收起为小窗" : "在大页中打开";
+      $("expand-icon").innerHTML = open
         ? '<path d="m14 10 7-7"/><path d="M20 10h-6V4"/><path d="m3 21 7-7"/><path d="M4 14h6v6"/>'
         : '<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>';
     }
 
+    function setExpanded(value) {
+      expanded = value;
+      renderExpand();
+    }
+
+    /** WorkBuddy 声明支持大页，实际总是返回 inline；没切成大页时在原地展开全部内容。 */
     async function toggleMode() {
+      if (expanded) return setExpanded(false);
       const target = mode === "fullscreen" ? "inline" : "fullscreen";
-      try {
-        const result = await request("ui/request-display-mode", { mode: target });
-        updateView({ displayMode: result?.mode || target });
-      } catch (_error) {
-        setNote("当前宿主不支持切换显示模式。");
-      }
+      const result = await request("ui/request-display-mode", { mode: target }).catch(() => ({ mode }));
+      updateView({ displayMode: result?.mode || target });
+      if (target === "fullscreen" && mode !== "fullscreen") setExpanded(true);
     }
 
     // ---- 连接与登录状态 ----

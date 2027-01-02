@@ -95,6 +95,7 @@ test("serves the workbench page and attaches it to the tools that need it", asyn
     const { contents } = await client.readResource({ uri: "ui://gecho/workbench.html" });
     assert.equal(contents[0].mimeType, "text/html;profile=mcp-app");
     assert.ok(contents[0]._meta.ui.csp.resourceDomains.every((domain) => /^https:\/\/[a-z0-9*.-]+$/.test(domain)));
+    assert.ok(contents[0]._meta.ui.csp.resourceDomains.includes("https://frontend-chrome-tiktok-bucket.tos-cn-beijing.volces.com"), "the default avatar loads");
     assert.equal(contents[0]._meta.ui.csp.connectDomains, undefined, "the page cannot send requests");
     // 页面调用的工具都必须存在。
     const called = [...contents[0].text.matchAll(/(?:name: |tool: |(?:callTool|runTool)\()"([a-z_]+)"/g)].map((match) => match[1]);

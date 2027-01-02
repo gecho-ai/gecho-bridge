@@ -83,14 +83,14 @@ MCP 服务先响应宿主，再在后台启动 Bridge。启动失败不会让 MC
 | Codex | `plugins/gecho`（`.codex-plugin/`、`codex.mcp.json`） | `codex plugin marketplace add gecho-ai/gecho-bridge`，再 `codex plugin add gecho@gecho-bridge` |
 | Claude Desktop | `plugins/claude-desktop` | 双击 `.mcpb` 安装包 |
 | DeepSeek Harness | `plugins/dsh-gecho` | `dsh plugin --profile web add <仓库绝对路径>/plugins/dsh-gecho`，再重启该 profile |
-| 腾讯 WorkBuddy、CodeBuddy | `plugins/gecho`（`.codebuddy-plugin/`） | `/plugin marketplace add gecho-ai/gecho-bridge`，再 `/plugin install gecho@gecho-bridge` |
+| 腾讯 WorkBuddy、CodeBuddy | `plugins/gecho`（`.codebuddy-plugin/`） | WorkBuddy 桌面版：技能 → 套件 → “+”，填 `gecho-ai/gecho-bridge` 或本地仓库绝对路径，再安装 `gecho`；CodeBuddy 命令行：`/plugin marketplace add gecho-ai/gecho-bridge`，再 `/plugin install gecho@gecho-bridge` |
 
 ```sh
 npm run build:mcp-app-plugin   # 改过 MCP 服务、Bridge 或页面后重新生成，产物需要提交
 npm run build:claude-desktop   # 同时生成 release/gecho-claude-desktop-<版本>.mcpb，不提交
 ```
 
-本地测试时，把 `gecho-ai/gecho-bridge` 换成仓库的绝对路径。发布新版本时，各宿主清单的版本号要一起改（测试会检查）。
+本地测试时，把 `gecho-ai/gecho-bridge` 换成仓库的绝对路径。发布新版本时，各宿主清单的版本号要一起改（测试会检查）。插件内容有改动就必须升版本号：WorkBuddy 按版本号缓存，版本不变时刷新、更新、卸载重装都还是旧文件。
 
 `plugins/gecho` 里不能有 `.mcp.json`：Claude Code 会自动读取它，但不认 Codex 的相对路径。使用方法写在 `plugins/gecho/skills/gecho/SKILL.md`，Claude Code、Codex 和 WorkBuddy 共用；DeepSeek Harness 用构建时复制的一份。
 

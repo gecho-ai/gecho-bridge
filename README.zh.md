@@ -212,7 +212,12 @@ claude mcp add gecho-bridge -- npx -y @gecho-ai/gecho-bridge@latest
 - 如果 MCP 工具没有立即出现，请重启 Claude Code。
 
 ### 方式五：在腾讯 WorkBuddy / CodeBuddy 中安装插件
-插件自带 Bridge 和使用说明（电脑上需要有 Node.js 20 或更新版本）：
+插件自带 Bridge 和使用说明。
+
+- WorkBuddy 桌面版：打开“专家·技能·连接器”→“技能”→“套件”，点右侧的“+”，市场源填 `gecho-ai/gecho-bridge`
+  （本地调试填仓库的绝对路径），提交后在 `gecho-bridge` 下安装 `gecho`，再新建任务说“打开 Gecho”。
+- CodeBuddy 命令行（电脑上需要有 Node.js 20 或更新版本）：
+
 ```text
 /plugin marketplace add gecho-ai/gecho-bridge
 /plugin install gecho@gecho-bridge

@@ -16,6 +16,7 @@ const {
 const packageJson = require("../../package.json");
 const { COVER_DOMAINS } = require("../results/covers");
 const { WORKBENCH_URI, listTools, pageUri } = require("../tools/definitions");
+const { AVATAR_DOMAINS } = require("./account");
 const { callTool } = require("./call-tool");
 
 const PAGE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -82,7 +83,7 @@ function createMcpServer() {
         mimeType: PAGE_MIME_TYPE,
         text: readWorkbench(),
         // 数据都经 tools/call 回到本服务，页面不能自己发请求；只允许显示各平台的封面图。
-        _meta: { ui: { prefersBorder: true, csp: { resourceDomains: COVER_DOMAINS } }, "openai/ui": DISPLAY_MODES }
+        _meta: { ui: { prefersBorder: true, csp: { resourceDomains: [...COVER_DOMAINS, ...AVATAR_DOMAINS] } }, "openai/ui": DISPLAY_MODES }
       }]
     };
   });
